@@ -100,6 +100,7 @@ class JobRepository @Inject constructor(
 
     fun getStatusCount(status: String): Flow<Int> = jobDao.getStatusCount(status)
     fun getTotalJobsCount(): Flow<Int> = jobDao.getTotalJobsCount()
+    fun getActiveJobsCount(): Flow<Int> = jobDao.getActiveJobsCount()
     fun getAllJobs(): Flow<List<Job>> = jobDao.getAllJobs().map { list -> list.map { it.toDomain() } }
 
     fun getJobsWithLimit(query: String = "", status: String? = null, limit: Int = 20): Flow<List<Job>> {

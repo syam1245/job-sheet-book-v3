@@ -1,9 +1,12 @@
 package com.example.jobsheetbook.data.local.entities
 
+import androidx.annotation.Keep
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.google.gson.annotations.SerializedName
 
+@Keep
 @Entity(
     tableName = "jobs",
     indices = [
@@ -12,43 +15,66 @@ import androidx.room.PrimaryKey
 )
 data class JobEntity(
     @PrimaryKey
+    @SerializedName("jobId")
     val jobId: Long,
+    @SerializedName("customerPhone")
     val customerPhone: String,
+    @SerializedName("customerName")
     val customerName: String,
+    @SerializedName("createdAt")
     val createdAt: Long = System.currentTimeMillis(),
+    @SerializedName("itemType")
     val itemType: String, // Laptop/Desktop/Tablet
+    @SerializedName("make")
     val make: String,
+    @SerializedName("model")
     val model: String,
+    @SerializedName("serialNumber")
     val serialNumber: String,
+    @SerializedName("devicePassword")
     val devicePassword: String,
+    @SerializedName("remarks")
     val remarks: String,
+    @SerializedName("status")
     val status: String = "Received",
     // KNOWN LIMITATION: imagePaths stores absolute local file:// URIs (e.g. /data/user/0/.../files/img.jpg).
     // These paths are synced to Firestore but are only valid on the device that captured the images.
     // On other devices, the paths will be broken. Cross-device image access requires Firebase Storage.
     // Tracked in TECH_DEBT.md — do not fix speculatively without user request.
+    @SerializedName("imagePaths")
     val imagePaths: List<String> = emptyList(),
     // Accessories (Stored as JSON via Converter)
+    @SerializedName("accessories")
     val accessories: Map<String, Boolean> = emptyMap(),
     
     // Priority (Deprecated, keeping column with default to avoid DB migration)
+    @SerializedName("priority")
     val priority: String = "P2 Standard",
+    @SerializedName("jobTypes")
     val jobTypes: List<String> = emptyList(),
+    @SerializedName("dueDate")
     val dueDate: Long? = null,
+    @SerializedName("pendingReason")
     val pendingReason: String = "",
     
     // Cost tracking
+    @SerializedName("estimatedCost")
     val estimatedCost: Int = 0,
+    @SerializedName("finalCost")
     val finalCost: Int = 0,
     
     // Sync fields
+    @SerializedName("lastModified")
     val lastModified: Long = System.currentTimeMillis(),
+    @SerializedName("isDeleted")
     val isDeleted: Boolean = false,
     
     // Digital formatted ID (Deprecated in DB, keeping column to avoid migration)
+    @SerializedName("displayJobId")
     val displayJobId: String? = null,
     
     // Archive
+    @SerializedName("isArchived")
     val isArchived: Boolean = false
 ) {
     val displayId: String

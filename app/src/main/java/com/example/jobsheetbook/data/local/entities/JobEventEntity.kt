@@ -1,21 +1,31 @@
 package com.example.jobsheetbook.data.local.entities
 
+import androidx.annotation.Keep
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.google.gson.annotations.SerializedName
 
+@Keep
 @Entity(
     tableName = "job_events",
     indices = [Index(value = ["jobId"])]
 )
 data class JobEventEntity(
     @PrimaryKey
+    @SerializedName("eventId")
     val eventId: String = java.util.UUID.randomUUID().toString(),
+    @SerializedName("jobId")
     val jobId: Long,
+    @SerializedName("timestamp")
     val timestamp: Long = System.currentTimeMillis(),
+    @SerializedName("eventType")
     val eventType: String, // "STATUS_CHANGE" or "NOTE"
+    @SerializedName("description")
     val description: String,
+    @SerializedName("lastModified")
     val lastModified: Long = System.currentTimeMillis(),
+    @SerializedName("isDeleted")
     val isDeleted: Boolean = false
 ) {
     fun toMap(): Map<String, Any?> {

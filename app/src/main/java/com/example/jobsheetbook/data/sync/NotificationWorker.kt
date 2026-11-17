@@ -54,8 +54,7 @@ class NotificationWorker @AssistedInject constructor(
         val candidates = jobDao.getJobsMissingFinalCost()
         return candidates.filter { job ->
             val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
-            val hasChipFinalCost = chipInfo?.finalCost?.let { it > 0 } ?: false
-            !hasChipFinalCost // only flag if NEITHER source has a final cost
+            com.example.jobsheetbook.util.CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost) == 0
         }
     }
 
@@ -76,52 +75,64 @@ class NotificationWorker @AssistedInject constructor(
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         createNotificationChannel(notificationManager)
 
-        val isMissingCostCheckTime = (currentHour == 10 && currentMinute in 25..35) ||
-                                     (currentHour == 13 && currentMinute in 0..10) ||
-                                     (currentHour == 19 && currentMinute in 0..10)
+        val missingCostPrefs = context.getSharedPreferences("missing_cost_prefs", Context.MODE_PRIVATE)
+        val todayStr = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault()).format(java.util.Date())
 
-        if (isMissingCostCheckTime) {
+        // Missing-cost slots: 10:25, 13:00, 19:00 with GRACE_MINUTES = 150.
+        // Windows: [10:25, 12:55), [13:00, 15:30), [19:00, 21:30) do not overlap, so order is chronological.
+        val dueSlot = when {
+            com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
+                currentHour, currentMinute, 10, 25, todayStr,
+                if (missingCostPrefs.getBoolean("last_missing_cost_notify_10_${todayStr}", false)) todayStr else null
+            ) -> 10
+            com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
+                currentHour, currentMinute, 13, 0, todayStr,
+                if (missingCostPrefs.getBoolean("last_missing_cost_notify_13_${todayStr}", false)) todayStr else null
+            ) -> 13
+            com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
+                currentHour, currentMinute, 19, 0, todayStr,
+                if (missingCostPrefs.getBoolean("last_missing_cost_notify_19_${todayStr}", false)) todayStr else null
+            ) -> 19
+            else -> null
+        }
+
+        if (dueSlot != null) {
             val missingCostJobs = getJobsMissingFinalCostCombined(jobDao, chipLevelRepo)
             if (missingCostJobs.isNotEmpty()) {
-                val prefs = context.getSharedPreferences("missing_cost_prefs", Context.MODE_PRIVATE)
-                val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault()).format(java.util.Date())
-                val slotKey = "last_missing_cost_notify_${currentHour}_${today}"
-                
-                if (!prefs.getBoolean(slotKey, false)) {
-                    val title = "💰 ${missingCostJobs.size} Job(s) Missing Final Cost"
-                    val jobList = missingCostJobs.take(5).joinToString("\n") { 
-                        "• #${it.displayId} - ${it.customerName} (${it.status})" 
-                    }
-                    val body = if (missingCostJobs.size > 5) {
-                        "$jobList\n...and ${missingCostJobs.size - 5} more. Update final cost before reporting."
-                    } else {
-                        "$jobList\nUpdate final cost before reporting."
-                    }
-                    val intent = Intent(context, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                        if (missingCostJobs.size == 1) {
-                            putExtra("navigate_to_job", missingCostJobs.first().jobId)
-                        }
-                    }
-                    val pendingIntent = PendingIntent.getActivity(
-                        context,
-                        888888,
-                        intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    val builder = NotificationCompat.Builder(context, "job_alerts")
-                        .setSmallIcon(android.R.drawable.ic_dialog_info)
-                        .setContentTitle(title)
-                        .setContentText(body)
-                        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                        .setPriority(NotificationCompat.PRIORITY_HIGH)
-                        .setDefaults(NotificationCompat.DEFAULT_ALL)
-                        .setContentIntent(pendingIntent)
-                        .setAutoCancel(true)
-                    notificationManager.notify(888888, builder.build())
-                    
-                    prefs.edit().putBoolean(slotKey, true).apply()
+                val slotKey = "last_missing_cost_notify_${dueSlot}_${todayStr}"
+                val title = "💰 ${missingCostJobs.size} Job(s) Missing Final Cost"
+                val jobList = missingCostJobs.take(5).joinToString("\n") { 
+                    "• #${it.displayId} - ${it.customerName} (${it.status})" 
                 }
+                val body = if (missingCostJobs.size > 5) {
+                    "$jobList\n...and ${missingCostJobs.size - 5} more. Update final cost before reporting."
+                } else {
+                    "$jobList\nUpdate final cost before reporting."
+                }
+                val intent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    if (missingCostJobs.size == 1) {
+                        putExtra("navigate_to_job", missingCostJobs.first().jobId)
+                    }
+                }
+                val pendingIntent = PendingIntent.getActivity(
+                    context,
+                    888888,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val builder = NotificationCompat.Builder(context, "job_alerts")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setContentIntent(pendingIntent)
+                    .setAutoCancel(true)
+                notificationManager.notify(888888, builder.build())
+                
+                missingCostPrefs.edit().putBoolean(slotKey, true).apply()
             }
         }
 
@@ -284,10 +295,22 @@ class NotificationWorker @AssistedInject constructor(
             val missedFridayKey = "friday_missed_notify_${state.jobId}"
             val detectedDay = Calendar.getInstance().apply { timeInMillis = state.detectedAt }
                 .get(Calendar.DAY_OF_WEEK)
-            if (state.orderStatus == "Pending" &&
-                dayOfWeek == Calendar.MONDAY && currentHour == 10 &&
+            val isMissedFridayDue = state.orderStatus == "Pending" &&
+                dayOfWeek == Calendar.MONDAY &&
                 detectedDay == Calendar.FRIDAY &&
-                partsPrefs.getString(missedFridayKey, "") != today) {
+                com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
+                    currentHour, currentMinute, 10, 0, today, partsPrefs.getString(missedFridayKey, "")
+                )
+            val saturdayArrivalKey = "saturday_arrival_notify_${state.jobId}"
+            val orderedDay = if (state.orderedAt != null) Calendar.getInstance().apply { timeInMillis = state.orderedAt }.get(Calendar.DAY_OF_WEEK) else -1
+            val isSaturdayArrivalDue = state.orderStatus == "Ordered" &&
+                dayOfWeek == Calendar.MONDAY &&
+                orderedDay == Calendar.SATURDAY &&
+                com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
+                    currentHour, currentMinute, 10, 0, today, partsPrefs.getString(saturdayArrivalKey, "")
+                )
+
+            if (isMissedFridayDue) {
                 pTitle = "📦 Friday Order Missed"
                 pBody = "Job #${displayId} | ${parts} not ordered Friday. Order now — parts arrive Monday. Complete job Monday from 10 AM."
                 notificationId = (state.jobId * 10 + 3).toInt()
@@ -338,13 +361,11 @@ class NotificationWorker @AssistedInject constructor(
                     notificationId = (state.jobId * 10 + 1).toInt()
                     partsPrefs.edit().putString(cutoffKey, today).apply()
                 }
-            } else if (state.orderStatus == "Ordered" && dayOfWeek == 2 && currentHour == 10) {
-                val orderedDay = if (state.orderedAt != null) Calendar.getInstance().apply { timeInMillis = state.orderedAt }.get(Calendar.DAY_OF_WEEK) else -1
-                if (orderedDay == 7) { // Saturday
-                    pTitle = "📬 Parts Should Arrive Today"
-                    pBody = "Job #${displayId} | ${customerName}'s ${make} ${model}: ${parts} ordered Saturday. Check delivery and start repair."
-                    notificationId = (state.jobId * 10 + 4).toInt()
-                }
+            } else if (isSaturdayArrivalDue) {
+                pTitle = "📬 Parts Should Arrive Today"
+                pBody = "Job #${displayId} | ${customerName}'s ${make} ${model}: ${parts} ordered Saturday. Check delivery and start repair."
+                notificationId = (state.jobId * 10 + 4).toInt()
+                partsPrefs.edit().putString(saturdayArrivalKey, today).apply()
             }
 
             if (pTitle != null && pBody != null) {
@@ -373,15 +394,19 @@ class NotificationWorker @AssistedInject constructor(
         }
 
         // Remind at 7:30 PM (19:30) if report not yet generated today
-        if (currentHour == 19 && currentMinute >= 30) {
-            val reportPrefs = context.getSharedPreferences(
-                "report_prefs", Context.MODE_PRIVATE)
+        val reportPrefs = context.getSharedPreferences(
+            "report_prefs", Context.MODE_PRIVATE)
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val lastReminderDate = reportPrefs.getString("last_report_reminder_date", "")
+        val isReportReminderDue = com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
+            currentHour, currentMinute, 19, 30, today, lastReminderDate
+        )
+        if (isReportReminderDue) {
             val lastReportDate = reportPrefs.getString("last_report_date", "")
-            val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
-                .format(java.util.Date())
-            
             if (lastReportDate != today) {
                 sendReportReminderNotification(notificationManager)
+                reportPrefs.edit().putString("last_report_reminder_date", today).apply()
             }
         }
 

@@ -92,7 +92,7 @@ interface JobDao {
             OR make LIKE '%' || :query || '%'
             OR model LIKE '%' || :query || '%'
             OR remarks LIKE '%' || :query || '%')
-        AND (:query != '' OR isDeleted = 0)
+        AND isDeleted = 0
         ORDER BY createdAt DESC, jobId DESC
     """)
     fun searchAllJobsWithQuery(query: String): PagingSource<Int, JobEntity>
@@ -119,7 +119,7 @@ interface JobDao {
 
     @Query("""
         SELECT * FROM jobs 
-        WHERE (:query != '' OR isDeleted = 0)
+        WHERE isDeleted = 0
         AND (:query != '' OR :status IS NULL OR :status IN ('Newest', 'Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
             :status IS NULL 
@@ -154,7 +154,7 @@ interface JobDao {
 
     @Query("""
         SELECT COUNT(*) FROM jobs 
-        WHERE (:query != '' OR isDeleted = 0)
+        WHERE isDeleted = 0
         AND (:query != '' OR :status IS NULL OR :status IN ('Newest', 'Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
             :status IS NULL 

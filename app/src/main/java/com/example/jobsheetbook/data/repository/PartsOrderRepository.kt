@@ -2,7 +2,9 @@ package com.example.jobsheetbook.data.repository
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.Keep
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,14 +12,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@Keep
 data class PartsOrderState(
-    val jobId: Long,
-    val detectedParts: List<String>,
-    val orderStatus: String = "Pending",
-    val confirmedOrder: Boolean = false,
-    val detectedAt: Long = System.currentTimeMillis(),
-    val orderedAt: Long? = null,
-    val arrivedAt: Long? = null
+    @SerializedName("jobId") val jobId: Long,
+    @SerializedName("detectedParts") val detectedParts: List<String>,
+    @SerializedName("orderStatus") val orderStatus: String = "Pending",
+    @SerializedName("confirmedOrder") val confirmedOrder: Boolean = false,
+    @SerializedName("detectedAt") val detectedAt: Long = System.currentTimeMillis(),
+    @SerializedName("orderedAt") val orderedAt: Long? = null,
+    @SerializedName("arrivedAt") val arrivedAt: Long? = null
 )
 
 @Singleton

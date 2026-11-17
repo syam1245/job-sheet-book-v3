@@ -60,7 +60,7 @@ class StatusTransitionPolicy @Inject constructor() {
         }
 
         if (toStatus == JobStatus.DELIVERED && fromStatus != JobStatus.DELIVERED) {
-            if (job.finalCost == 0 && (trackerFinalCost ?: 0) == 0) {
+            if (com.example.jobsheetbook.util.CostUtil.resolveFinalCost(job.finalCost, trackerFinalCost) == 0) {
                 reasons.add(WarningReason.ZeroCost)
             }
         }

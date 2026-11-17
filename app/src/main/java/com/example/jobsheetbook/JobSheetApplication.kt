@@ -79,7 +79,7 @@ class JobSheetApplication : Application(), Configuration.Provider {
             .setRequiredNetworkType(androidx.work.NetworkType.NOT_REQUIRED)
             .build()
 
-        val notificationRequest = androidx.work.PeriodicWorkRequestBuilder<com.example.jobsheetbook.data.sync.NotificationWorker>(2, java.util.concurrent.TimeUnit.HOURS)
+        val notificationRequest = androidx.work.PeriodicWorkRequestBuilder<com.example.jobsheetbook.data.sync.NotificationWorker>(1, java.util.concurrent.TimeUnit.HOURS)
             .setConstraints(constraints)
             .build()
 

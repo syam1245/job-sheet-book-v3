@@ -117,6 +117,8 @@ fun ChipLevelTrackerScreen(
                                         }
                                         try {
                                             context.startActivity(Intent.createChooser(intent, "Open TechMech Report"))
+                                        } catch (e: android.content.ActivityNotFoundException) {
+                                            android.widget.Toast.makeText(context, context.getString(com.example.jobsheetbook.R.string.no_app_to_open_link), android.widget.Toast.LENGTH_SHORT).show()
                                         } catch (e: Exception) {
                                             e.printStackTrace()
                                         }

@@ -54,8 +54,10 @@ class DailyReportGenerator {
                 sb.appendLine("${job.itemType}: ${job.make} ${job.model}")
                 sb.appendLine("Issue: ${job.remarks}")
                 sb.appendLine("Status: ${job.status}")
-                if (job.finalCost > 0) {
-                    sb.appendLine("Final Cost: ₹${job.finalCost}")
+                val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                if (finalCost > 0) {
+                    sb.appendLine("Final Cost: ₹$finalCost")
                 }
                 sb.appendLine()
             }
@@ -72,8 +74,10 @@ class DailyReportGenerator {
                 sb.appendLine("#$displayId | ${job.customerName}")
                 sb.appendLine("${job.itemType}: ${job.make} ${job.model}")
                 sb.appendLine("Issue: ${job.remarks}")
-                if (job.finalCost > 0) {
-                    sb.appendLine("Final Cost: ₹${job.finalCost}")
+                val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                if (finalCost > 0) {
+                    sb.appendLine("Final Cost: ₹$finalCost")
                 }
                 sb.appendLine()
             }
@@ -89,8 +93,10 @@ class DailyReportGenerator {
                 val displayId = job.displayId
                 sb.appendLine("#$displayId | ${job.customerName}")
                 sb.appendLine("${job.itemType}: ${job.make} ${job.model}")
-                if (job.finalCost > 0) {
-                    sb.appendLine("Final Cost: ₹${job.finalCost}")
+                val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                if (finalCost > 0) {
+                    sb.appendLine("Final Cost: ₹$finalCost")
                 }
                 sb.appendLine()
             }
@@ -178,11 +184,7 @@ class DailyReportGenerator {
                 }
 
                 // Resolve Final Cost: job finalCost > chip-level finalCost > 0
-                val finalCost = when {
-                    job.finalCost > 0 -> job.finalCost
-                    chipInfo != null && chipInfo.finalCost > 0 -> chipInfo.finalCost
-                    else -> 0
-                }
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
                 totalRevenue += finalCost
 
                 sb.appendLine()

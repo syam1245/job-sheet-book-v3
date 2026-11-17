@@ -80,7 +80,7 @@ class DataExportManager @Inject constructor(
                 val chipInfo = chipLevelData[job.jobId]
                 val tmStatus = TechMechStatusUtil.getOutcomeLabel(job.status)
                 val tmCost = chipInfo?.tmCost ?: 0
-                val finalCost = chipInfo?.finalCost ?: 0
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
                 val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(job.createdAt))
                 sb.appendLine("${job.jobId},${csvText(job.displayId)},${csvText(job.customerName)},${csvText(job.make)},${csvText(job.model)},${csvText(job.status)},${csvText(job.remarks)},$dateStr,${csvText(tmStatus)},$tmCost,$finalCost")
             }

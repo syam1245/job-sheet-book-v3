@@ -2,16 +2,19 @@ package com.example.jobsheetbook.data.repository
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.Keep
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@Keep
 data class JobNotificationState(
-    val jobId: Long,
-    val notifyCount: Int = 0,
-    val snoozedUntil: Long = 0L,
-    val lastNotifiedAt: Long = 0L
+    @SerializedName("jobId") val jobId: Long,
+    @SerializedName("notifyCount") val notifyCount: Int = 0,
+    @SerializedName("snoozedUntil") val snoozedUntil: Long = 0L,
+    @SerializedName("lastNotifiedAt") val lastNotifiedAt: Long = 0L
 )
 
 @Singleton

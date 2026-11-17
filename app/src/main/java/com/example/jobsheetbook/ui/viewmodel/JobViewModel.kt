@@ -205,7 +205,12 @@ class JobViewModel @Inject constructor(
 
         viewModelScope.launch {
             repository.getTotalJobsCount().collect { count ->
-                _dashboardUiState.update { it.copy(totalJobsCount = count, activeJobsCount = count) }
+                _dashboardUiState.update { it.copy(totalJobsCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            repository.getActiveJobsCount().collect { count ->
+                _dashboardUiState.update { it.copy(activeJobsCount = count) }
             }
         }
         viewModelScope.launch {
@@ -621,7 +626,8 @@ class JobViewModel @Inject constructor(
         if (targetStatus == job.status) {
             if (targetStatus == JobStatus.CHIP_LEVEL) {
                 viewModelScope.launch(dispatcher) {
-                    _uiEvents.send(JobUiEvent.OpenChipLevelDialog(job.jobId))
+                    val existing = chipLevelRepo.getChipLevelInfo(job.jobId)
+                    _uiEvents.send(resolveChipLevelPrefill(job, existing))
                 }
             }
             return
@@ -715,7 +721,7 @@ class JobViewModel @Inject constructor(
             }
             chipLevelRepo.saveChipLevelInfo(info)
             repository.uploadChipLevelInfo(info)
-            _uiEvents.send(JobUiEvent.OpenChipLevelDialog(job.jobId))
+            _uiEvents.send(resolveChipLevelPrefill(job, info))
         }
 
         _refreshTrigger.update { it + 1 }
@@ -963,6 +969,24 @@ class JobViewModel @Inject constructor(
         }
     }
 
+    fun resolveChipLevelPrefill(job: Job, existingInfo: ChipLevelInfo?): JobUiEvent.OpenChipLevelDialog {
+        val tmJobId = existingInfo?.tmJobId ?: ""
+        val workDone = existingInfo?.workDone ?: ""
+        val tmCost = existingInfo?.tmCost ?: 0
+        val finalCost = when {
+            existingInfo != null && existingInfo.finalCost > 0 -> existingInfo.finalCost
+            job.finalCost > 0 -> job.finalCost
+            else -> 0
+        }
+        return JobUiEvent.OpenChipLevelDialog(
+            jobId = job.jobId,
+            tmJobId = tmJobId,
+            workDone = workDone,
+            tmCost = tmCost,
+            finalCost = finalCost
+        )
+    }
+
     companion object {
         const val POLICY_OVERRIDE_PREFIX = "[Policy Override] "
     }
@@ -978,5 +1002,11 @@ data class PendingStatusTransition(
 )
 
 sealed interface JobUiEvent {
-    data class OpenChipLevelDialog(val jobId: Long) : JobUiEvent
+    data class OpenChipLevelDialog(
+        val jobId: Long,
+        val tmJobId: String = "",
+        val workDone: String = "",
+        val tmCost: Int = 0,
+        val finalCost: Int = 0
+    ) : JobUiEvent
 }

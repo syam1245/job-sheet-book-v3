@@ -2,7 +2,9 @@ package com.example.jobsheetbook.data.repository
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.Keep
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.example.jobsheetbook.util.TechMechStatusUtil
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,19 +14,20 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@Keep
 data class ChipLevelInfo(
-    val jobId: Long,
-    val tmJobId: String,
-    val tmCost: Int = 0,
-    val finalCost: Int = 0,
-    val workDone: String,
-    val tmStatus: String = "Not Marked", // "Not Marked", "In Hand", "Delivered"
-    val pickedUp: Boolean = false,        // Has TechMech physically collected the device?
-    val pickedUpAt: Long? = null,         // Timestamp when marked picked up
-    val lastModified: Long = System.currentTimeMillis(),
-    val lastSyncUpdate: Long = System.currentTimeMillis(),
+    @SerializedName("jobId") val jobId: Long,
+    @SerializedName("tmJobId") val tmJobId: String,
+    @SerializedName("tmCost") val tmCost: Int = 0,
+    @SerializedName("finalCost") val finalCost: Int = 0,
+    @SerializedName("workDone") val workDone: String,
+    @SerializedName("tmStatus") val tmStatus: String = "Not Marked", // "Not Marked", "In Hand", "Delivered"
+    @SerializedName("pickedUp") val pickedUp: Boolean = false,        // Has TechMech physically collected the device?
+    @SerializedName("pickedUpAt") val pickedUpAt: Long? = null,         // Timestamp when marked picked up
+    @SerializedName("lastModified") val lastModified: Long = System.currentTimeMillis(),
+    @SerializedName("lastSyncUpdate") val lastSyncUpdate: Long = System.currentTimeMillis(),
     // Soft-delete tombstone: set to true when deleted so Firestore sync won't re-insert it
-    val isDeleted: Boolean = false
+    @SerializedName("isDeleted") val isDeleted: Boolean = false
 ) {
     val profit: Int get() = if (finalCost > 0) finalCost - tmCost else 0
 

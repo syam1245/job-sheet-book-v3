@@ -688,4 +688,73 @@ class JobViewModelTest {
         assertFalse(state.hasTrackerRow)
         assertEquals(1500, state.finalCost)
     }
+
+    @Test
+    fun `resolveChipLevelPrefill carries existing tracker values when row exists`() {
+        val job = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 100L, finalCost = 2000)
+        val info = ChipLevelInfo(
+            jobId = 100L,
+            tmJobId = "TM-999",
+            workDone = "Power IC Replaced",
+            tmCost = 800,
+            finalCost = 2500
+        )
+        val prefill = viewModel.resolveChipLevelPrefill(job, info)
+        assertEquals(100L, prefill.jobId)
+        assertEquals("TM-999", prefill.tmJobId)
+        assertEquals("Power IC Replaced", prefill.workDone)
+        assertEquals(800, prefill.tmCost)
+        assertEquals(2500, prefill.finalCost)
+    }
+
+    @Test
+    fun `resolveChipLevelPrefill falls back to Job finalCost when tracker finalCost is zero`() {
+        val job = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 101L, finalCost = 1800)
+        val info = ChipLevelInfo(
+            jobId = 101L,
+            tmJobId = "TM-101",
+            workDone = "Diagnostic",
+            tmCost = 500,
+            finalCost = 0
+        )
+        val prefill = viewModel.resolveChipLevelPrefill(job, info)
+        assertEquals("TM-101", prefill.tmJobId)
+        assertEquals("Diagnostic", prefill.workDone)
+        assertEquals(500, prefill.tmCost)
+        assertEquals(1800, prefill.finalCost)
+    }
+
+    @Test
+    fun `resolveChipLevelPrefill returns blank values when no tracker row exists and Job finalCost is zero`() {
+        val job = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 102L, finalCost = 0)
+        val prefill = viewModel.resolveChipLevelPrefill(job, null)
+        assertEquals(102L, prefill.jobId)
+        assertEquals("", prefill.tmJobId)
+        assertEquals("", prefill.workDone)
+        assertEquals(0, prefill.tmCost)
+        assertEquals(0, prefill.finalCost)
+    }
+
+    @Test
+    fun `reselecting Chip-Level emits OpenChipLevelDialog with prefilled tracker values`() = runTest(testDispatcher) {
+        val job = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 103L, finalCost = 0)
+        val info = ChipLevelInfo(
+            jobId = 103L,
+            tmJobId = "TM-555",
+            workDone = "Display Connector",
+            tmCost = 400,
+            finalCost = 1200
+        )
+        coEvery { chipLevelRepo.getChipLevelInfo(103L) } returns info
+
+        viewModel.uiEvents.test {
+            viewModel.updateJobStatus(job, JobStatus.CHIP_LEVEL.value)
+            val event = awaitItem() as JobUiEvent.OpenChipLevelDialog
+            assertEquals(103L, event.jobId)
+            assertEquals("TM-555", event.tmJobId)
+            assertEquals("Display Connector", event.workDone)
+            assertEquals(400, event.tmCost)
+            assertEquals(1200, event.finalCost)
+        }
+    }
 }

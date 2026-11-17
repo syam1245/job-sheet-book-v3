@@ -145,7 +145,11 @@ fun JobPreviewScreen(
                                     val intent = Intent(Intent.ACTION_VIEW).apply {
                                         data = url.toUri()
                                     }
-                                    context.startActivity(intent)
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (e: android.content.ActivityNotFoundException) {
+                                        android.widget.Toast.makeText(context, context.getString(com.example.jobsheetbook.R.string.no_app_to_open_link), android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         }) {
@@ -214,10 +218,10 @@ fun JobPreviewScreen(
                             when (event) {
                                 is com.example.jobsheetbook.ui.viewmodel.JobUiEvent.OpenChipLevelDialog -> {
                                     if (event.jobId == currentJob.jobId) {
-                                        tmJobId = ""
-                                        workDone = ""
-                                        tmCostStr = ""
-                                        finalCostStr = if (currentJob.finalCost > 0) currentJob.finalCost.toString() else ""
+                                        tmJobId = event.tmJobId
+                                        workDone = event.workDone
+                                        tmCostStr = if (event.tmCost > 0) event.tmCost.toString() else ""
+                                        finalCostStr = if (event.finalCost > 0) event.finalCost.toString() else ""
                                         showChipLevelDialog = true
                                     }
                                 }
@@ -653,7 +657,11 @@ Parts needed: ${partsState.detectedParts.joinToString(", ")}
                                         val intent = Intent(Intent.ACTION_VIEW).apply {
                                             data = android.net.Uri.parse("https://wa.me/?text=" + android.net.Uri.encode(whatsappMessage))
                                         }
-                                        context.startActivity(intent)
+                                        try {
+                                            context.startActivity(intent)
+                                        } catch (e: android.content.ActivityNotFoundException) {
+                                            android.widget.Toast.makeText(context, context.getString(com.example.jobsheetbook.R.string.no_app_to_open_link), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     }) {
                                         Text("Yes, Mark as Ordered")
                                     }
