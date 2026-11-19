@@ -214,7 +214,7 @@ fun DashboardScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    Icons.Outlined.Inventory,
+                                    imageVector = if (hasSearch) Icons.Default.Search else Icons.Outlined.Inventory,
                                     contentDescription = null,
                                     modifier = Modifier.size(30.dp),
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
@@ -224,6 +224,7 @@ fun DashboardScreen(
                         Spacer(Modifier.height(12.dp))
                         Text(
                             text = when {
+                                hasSearch && hasStageFilter -> "No jobs match both filters"
                                 hasSearch -> "No matching jobs"
                                 hasStageFilter -> "No $emptyStageLabel jobs"
                                 else -> "No jobs yet"
@@ -234,6 +235,7 @@ fun DashboardScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = when {
+                                hasSearch && hasStageFilter -> "Try changing your search or stage, or clear both filters."
                                 hasSearch -> "Try another job ID, customer, phone or device."
                                 hasStageFilter -> "Try another stage or show all jobs."
                                 else -> "Create a job sheet to start tracking repairs here."
@@ -243,11 +245,19 @@ fun DashboardScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         when {
-                            hasSearch -> TextButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                                Text("Clear search")
-                            }
-                            hasStageFilter -> TextButton(onClick = { viewModel.onStatusFilterChange(null) }) {
-                                Text("Show all jobs")
+                            hasSearch || hasStageFilter -> TextButton(
+                                onClick = {
+                                    if (hasSearch) viewModel.onSearchQueryChange("")
+                                    if (hasStageFilter) viewModel.onStatusFilterChange(null)
+                                }
+                            ) {
+                                Text(
+                                    when {
+                                        hasSearch && hasStageFilter -> "Clear search and filter"
+                                        hasSearch -> "Clear search"
+                                        else -> "Show all jobs"
+                                    }
+                                )
                             }
                             else -> Button(onClick = onNewJobClick) {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -337,7 +347,9 @@ private fun TopBarSection(onReportClick: () -> Unit = {}) {
                     fontSize = 24.sp,
                     letterSpacing = (-0.35).sp
                 ),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(3.dp))
             Text(
@@ -345,23 +357,30 @@ private fun TopBarSection(onReportClick: () -> Unit = {}) {
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Medium
                 ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        IconButton(
+        FilledTonalButton(
             onClick = onReportClick,
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer)
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
         ) {
             Icon(
                 imageVector = Icons.Default.Assessment,
-                contentDescription = "Copy daily report",
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(23.dp)
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
             )
+            Spacer(Modifier.width(6.dp))
+            Text("Report", fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -595,14 +614,14 @@ private fun FilterChipsRow(
     val filters = listOf(
         "Newest" to "Newest",
         "Ready" to "Ready",
-        "All" to null,
+        "All jobs" to null,
         "Urgent" to "Urgent",
-        "In-progress" to "Work in-progress",
+        "In progress" to "Work in-progress",
         "Received" to "Received",
-        "Chip-Level" to "Chip-Level",
+        "Chip level" to "Chip-Level",
         "Return" to "Return",
         "Delivered" to "Delivered",
-        "Old-Jobs" to "Old-Jobs"
+        "Old jobs" to "Old-Jobs"
     )
 
     Row(
@@ -621,7 +640,9 @@ private fun FilterChipsRow(
                 shape = RoundedCornerShape(20.dp),
                 color = if (isSelected) DashboardBlue else Color.Transparent,
                 border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { selected = isSelected }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -633,13 +654,15 @@ private fun FilterChipsRow(
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (count != null) {
                         Spacer(Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     if (isSelected) Color.White.copy(alpha = 0.25f)
@@ -649,6 +672,7 @@ private fun FilterChipsRow(
                         ) {
                             Text(
                                 text = count.toString(),
+                                modifier = Modifier.padding(horizontal = 4.dp),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
