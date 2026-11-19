@@ -47,6 +47,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.example.jobsheetbook.R
 import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechEnquirySheet
 import com.example.jobsheetbook.ui.screens.chiplevel.components.rememberTechMechEnquiryLabels
@@ -178,8 +181,10 @@ fun DashboardScreen(
             item {
                 JobListHeader(
                     isSearching = searchQuery.isNotBlank(),
+                    searchQuery = searchQuery,
                     selectedStatus = selectedStatusFilter,
-                    resultCount = filteredJobsCount
+                    resultCount = filteredJobsCount,
+                    onClearStatus = { viewModel.onStatusFilterChange(null) }
                 )
             }
 
@@ -375,6 +380,18 @@ private fun StatusDashboardRow(
     selectedStatusFilter: String? = null,
     onStatusSelected: (String?) -> Unit = {}
 ) {
+    val cards = listOf(
+        DashboardStageSummary("All jobs", total, null, selectedStatusFilter == null, DashboardBlue),
+        DashboardStageSummary("Received", received, "Received", selectedStatusFilter == "Received", StatusReceived),
+        DashboardStageSummary(
+            "In progress", inProgress, "Work in-progress",
+            selectedStatusFilter == "Work in-progress" || selectedStatusFilter == "In Progress",
+            StatusInProgressBlue
+        ),
+        DashboardStageSummary("Ready", ready, "Ready", selectedStatusFilter == "Ready", StatusReady),
+        DashboardStageSummary("Chip level", chipLevel, "Chip-Level", selectedStatusFilter == "Chip-Level", StatusDiagnosing)
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -399,255 +416,78 @@ private fun StatusDashboardRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
-                .height(IntrinsicSize.Max)
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-        // For "Total" card
-        Surface(
-            modifier = Modifier
-                .width(88.dp)
-                .fillMaxHeight()
-                .heightIn(min = 72.dp)
-                .clickable { 
-                    onStatusSelected(null)  // null = show all jobs
-                },
-            shape = RoundedCornerShape(10.dp),
-            border = if (selectedStatusFilter == null) 
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primary) 
-                else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = if (selectedStatusFilter == null)
-                MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-        ) { 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "TOTAL",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
-                    ),
-                    color = if (selectedStatusFilter == null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = total.toString(),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    ),
-                    color = if (selectedStatusFilter == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
-                    maxLines = 1
-                )
+            cards.forEach { card ->
+                StatusOverviewCard(card = card) {
+                    onStatusSelected(card.filter)
+                }
             }
-        }
-
-        // For "Received" card
-        val isReceivedSelected = selectedStatusFilter == "Received"
-        Surface(
-            modifier = Modifier
-                .width(88.dp)
-                .fillMaxHeight()
-                .heightIn(min = 72.dp)
-                .clickable { 
-                    onStatusSelected("Received") 
-                },
-            shape = RoundedCornerShape(10.dp),
-            border = if (isReceivedSelected) 
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primary) 
-                else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = if (isReceivedSelected)
-                MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-        ) { 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "RECEIVED",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
-                    ),
-                    color = if (isReceivedSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = received.toString(),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    ),
-                    color = if (isReceivedSelected) MaterialTheme.colorScheme.primary else StatusReceived,
-                    maxLines = 1
-                )
-            }
-        }
-
-        // For "In Progress" card
-        val isInProgressSelected = selectedStatusFilter == "Work in-progress" || selectedStatusFilter == "In Progress"
-        Surface(
-            modifier = Modifier
-                .width(88.dp)
-                .fillMaxHeight()
-                .heightIn(min = 72.dp)
-                .clickable { 
-                    onStatusSelected("Work in-progress") 
-                },
-            shape = RoundedCornerShape(10.dp),
-            border = if (isInProgressSelected) 
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primary) 
-                else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = if (isInProgressSelected)
-                MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-        ) { 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "IN PROGRESS",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
-                    ),
-                    color = if (isInProgressSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = inProgress.toString(),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    ),
-                    color = if (isInProgressSelected) MaterialTheme.colorScheme.primary else StatusInProgressBlue,
-                    maxLines = 1
-                )
-            }
-        }
-
-        // For "Ready" card
-        Surface(
-            modifier = Modifier
-                .width(88.dp)
-                .fillMaxHeight()
-                .heightIn(min = 72.dp)
-                .clickable { 
-                    onStatusSelected("Ready") 
-                },
-            shape = RoundedCornerShape(10.dp),
-            border = if (selectedStatusFilter == "Ready") 
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primary) 
-                else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = if (selectedStatusFilter == "Ready")
-                MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-        ) { 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "READY",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
-                    ),
-                    color = if (selectedStatusFilter == "Ready") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = ready.toString(),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    ),
-                    color = if (selectedStatusFilter == "Ready") MaterialTheme.colorScheme.primary else StatusReady,
-                    maxLines = 1
-                )
-            }
-        }
-
-        // For "Chip-Level" card
-        Surface(
-            modifier = Modifier
-                .width(88.dp)
-                .fillMaxHeight()
-                .heightIn(min = 72.dp)
-                .clickable { 
-                    onStatusSelected("Chip-Level") 
-                },
-            shape = RoundedCornerShape(10.dp),
-            border = if (selectedStatusFilter == "Chip-Level") 
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primary) 
-                else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = if (selectedStatusFilter == "Chip-Level")
-                MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-        ) { 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "CHIP-LEVEL",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
-                    ),
-                    color = if (selectedStatusFilter == "Chip-Level") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = chipLevel.toString(),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    ),
-                    color = if (selectedStatusFilter == "Chip-Level") MaterialTheme.colorScheme.primary else StatusDiagnosing,
-                    maxLines = 1
-                )
-            }
-        }
         }
     }
 }
 
+private data class DashboardStageSummary(
+    val label: String,
+    val count: Int,
+    val filter: String?,
+    val isSelected: Boolean,
+    val accent: Color
+)
+
+@Composable
+private fun StatusOverviewCard(
+    card: DashboardStageSummary,
+    onClick: () -> Unit
+) {
+    val containerColor = if (card.isSelected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .width(100.dp)
+            .heightIn(min = 80.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${card.label}, ${card.count} jobs"
+                selected = card.isSelected
+            },
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = if (card.isSelected) 2.dp else 1.dp,
+            color = if (card.isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        color = containerColor
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = card.label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (card.isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = card.count.toString(),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (card.isSelected) MaterialTheme.colorScheme.primary else card.accent,
+                maxLines = 1
+            )
+        }
+    }
+}
 @Composable
 private fun StatusWidget(
     icon: ImageVector,
@@ -830,8 +670,10 @@ private fun FilterChipsRow(
 @Composable
 private fun JobListHeader(
     isSearching: Boolean,
+    searchQuery: String,
     selectedStatus: String?,
-    resultCount: Int
+    resultCount: Int,
+    onClearStatus: () -> Unit
 ) {
     val title = when {
         isSearching -> "Search results"
@@ -842,25 +684,79 @@ private fun JobListHeader(
         else -> selectedStatus
     }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold
-            ),
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = "$resultCount ${if (resultCount == 1) "job" else "jobs"}",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    text = "$resultCount ${if (resultCount == 1) "job" else "jobs"}",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (isSearching || selectedStatus != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (isSearching) {
+                    Text(
+                        text = "For \"$searchQuery\"",
+                        modifier = Modifier.weight(1f, fill = selectedStatus == null),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (selectedStatus != null) {
+                    Surface(
+                        onClick = onClearStatus,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = selectedStatus,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear $selectedStatus filter",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -963,7 +859,9 @@ fun JobCard(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 18.sp
                         ),
-                        color = LocalSemanticTypography.current.jobId
+                        color = LocalSemanticTypography.current.jobId,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = job.customerName,
@@ -1088,7 +986,9 @@ fun JobCard(
                         Text(
                             text = statusDisplayText,
                             color = statusColor,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -1110,7 +1010,9 @@ fun JobCard(
                         Text(
                             text = date,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp)
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -1126,7 +1028,9 @@ fun JobCard(
                         Text(
                             text = ageText,
                             color = ageColor,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -1154,7 +1058,9 @@ fun JobCard(
                             Text(
                                 text = badgeText,
                                 color = badgeColor,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp)
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
