@@ -65,7 +65,8 @@ class DataExportManager @Inject constructor(
             val exportMap = mapOf(
                 "export_date" to exportTimestamp(),
                 "scope" to scope.name.lowercase(),
-                "jobs" to jobs,
+                // Device passwords are local-only secrets and must never be included in exports.
+                "jobs" to jobs.map { it.copy(devicePassword = "") },
                 "events" to events,
                 "chip_level_info" to chipLevelData.values.filter { it.jobId in allJobIds },
                 "parts_orders" to partsOrders

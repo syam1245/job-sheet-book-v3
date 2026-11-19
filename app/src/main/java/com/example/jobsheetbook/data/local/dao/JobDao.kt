@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import androidx.paging.PagingSource
 import androidx.room.*
 import com.example.jobsheetbook.data.local.entities.JobEntity
+import com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity
 import kotlinx.coroutines.flow.Flow
 
 @Keep
@@ -240,8 +241,36 @@ interface JobDao {
     @Query("SELECT COUNT(*) FROM jobs WHERE status NOT IN ('Delivered', 'Return') AND isDeleted = 0")
     fun getActiveJobsCount(): Flow<Int>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertJob(job: JobEntity): Long
+
+    @Query("SELECT `nextId` FROM `job_id_sequence` WHERE `id` = 1")
+    suspend fun getStoredNextJobId(): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveJobIdSequence(sequence: JobIdSequenceEntity)
+
+    @Query("""
+        SELECT MAX(jobId) FROM (
+            SELECT jobId FROM jobs
+            UNION ALL
+            SELECT jobId FROM job_deletions
+        )
+    """)
+    suspend fun getMaxUsedJobId(): Long?
+
+    @Transaction
+    suspend fun allocateNextJobId(): Long {
+        val maxUsedId = getMaxUsedJobId() ?: 0L
+        val storedNextId = getStoredNextJobId() ?: JobIdSequenceEntity.FIRST_JOB_ID
+        val allocatedId = maxOf(
+            JobIdSequenceEntity.FIRST_JOB_ID,
+            storedNextId,
+            maxUsedId + 1L
+        )
+        saveJobIdSequence(JobIdSequenceEntity(nextId = allocatedId + 1L))
+        return allocatedId
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertJobs(jobs: List<JobEntity>)
@@ -257,6 +286,12 @@ interface JobDao {
 
     @Query("DELETE FROM jobs WHERE jobId = :jobId")
     suspend fun deleteJobPermanently(jobId: Long)
+
+    @Query("DELETE FROM jobs WHERE jobId IN (:jobIds)")
+    suspend fun deleteJobsPermanently(jobIds: List<Long>)
+
+    @Query("SELECT jobId FROM jobs WHERE jobId IN (:jobIds)")
+    suspend fun getExistingJobIds(jobIds: List<Long>): List<Long>
 
     @Query("SELECT MAX(jobId) FROM jobs")
     suspend fun getMaxJobId(): Long?
@@ -381,7 +416,7 @@ interface JobDao {
      * but delivered today must NOT be immediately archived.
      */
     @Query("""
-        UPDATE jobs SET isArchived = 1
+        UPDATE jobs SET isArchived = 1, lastModified = :timestamp
         WHERE status IN ('Delivered', 'Return')
         AND isArchived = 0
         AND isDeleted = 0
@@ -394,7 +429,7 @@ interface JobDao {
             lastModified
         ) < :threshold
     """)
-    suspend fun markAsArchived(threshold: Long)
+    suspend fun markAsArchived(threshold: Long, timestamp: Long): Int
 
     @Query("""
         UPDATE jobs SET isArchived = 0, lastModified = :timestamp
@@ -415,13 +450,13 @@ interface JobDao {
     @Query("""
         SELECT * FROM jobs 
         WHERE dueDate IS NOT NULL 
-        AND dueDate < :currentTime
+        AND dueDate < :startOfToday
         AND status NOT IN ('Ready', 'Delivered', 'Return')
         AND isDeleted = 0
         AND isArchived = 0
         ORDER BY dueDate ASC
     """)
-    fun getOverdueJobs(currentTime: Long = System.currentTimeMillis()): Flow<List<JobEntity>>
+    fun getOverdueJobs(startOfToday: Long): Flow<List<JobEntity>>
 
     @Query("""
         SELECT * FROM jobs 

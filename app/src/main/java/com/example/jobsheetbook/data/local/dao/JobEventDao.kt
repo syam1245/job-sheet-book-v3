@@ -27,6 +27,12 @@ interface JobEventDao {
     @Query("DELETE FROM job_events WHERE jobId = :jobId")
     suspend fun deleteEventsForJobPermanently(jobId: Long)
 
+    @Query("DELETE FROM job_events WHERE jobId IN (:jobIds)")
+    suspend fun deleteEventsForJobsPermanently(jobIds: List<Long>)
+
+    @Query("SELECT DISTINCT jobId FROM job_events WHERE jobId IN (:jobIds)")
+    suspend fun getExistingEventJobIds(jobIds: List<Long>): List<Long>
+
     @Query("SELECT * FROM job_events WHERE lastModified > :since")
     suspend fun getEventsModifiedSince(since: Long): List<JobEventEntity>
 

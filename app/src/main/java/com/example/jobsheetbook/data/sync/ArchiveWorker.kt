@@ -3,7 +3,12 @@ package com.example.jobsheetbook.data.sync
 import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.example.jobsheetbook.data.local.dao.JobDao
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -17,8 +22,24 @@ class ArchiveWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         // Archiving hides finished jobs from the active list; keep their records for search and sync.
-        val sevenDaysAgo = System.currentTimeMillis() - (7L * 24 * 60 * 60 * 1000L)
-        jobDao.markAsArchived(sevenDaysAgo)
+        val now = System.currentTimeMillis()
+        val sevenDaysAgo = now - (7L * 24 * 60 * 60 * 1000L)
+        val archivedCount = jobDao.markAsArchived(sevenDaysAgo, now)
+        if (archivedCount > 0) {
+            val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setInputData(workDataOf("force_sync" to true))
+                .build()
+            androidx.work.WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                "sync_after_archive",
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                syncRequest
+            )
+        }
         return Result.success()
     }
 }

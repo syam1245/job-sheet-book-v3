@@ -19,10 +19,11 @@ class SyncWorker @AssistedInject constructor(
         val prefs = applicationContext.getSharedPreferences("sync_timestamps", Context.MODE_PRIVATE)
         val lastAutoSync = prefs.getLong("last_auto_sync", 0L)
         val currentTime = System.currentTimeMillis()
+        val forceSync = inputData.getBoolean("force_sync", false)
 
         // Throttle: Only run auto-sync if 15 minutes have passed since the last successful sync.
         // Never throttle initial sync if auto-sync has never succeeded yet.
-        if (lastAutoSync > 0L && currentTime - lastAutoSync < 15 * 60 * 1000L) {
+        if (!forceSync && lastAutoSync > 0L && currentTime - lastAutoSync < 15 * 60 * 1000L) {
             return Result.success()
         }
 

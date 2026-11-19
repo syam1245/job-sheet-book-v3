@@ -414,7 +414,10 @@ fun JobPreviewScreen(
                     DetailRow("Make", currentJob.make, valueColor = LocalSemanticTypography.current.brand)
                     DetailRow("Model", currentJob.model)
                     DetailRow("Serial", currentJob.serialNumber)
-                    DetailRow("Password", currentJob.devicePassword)
+                    DetailRow(
+                        "Password",
+                        if (currentJob.devicePassword.isBlank()) "Not set" else "••••••••"
+                    )
                     val isFinished = currentJob.rawStatus.equals("Delivered", ignoreCase = true) || currentJob.rawStatus.startsWith("Return", ignoreCase = true)
                     if (currentJob.dueDate != null && !isFinished) {
                         val status = viewModel.getDueDateStatus(currentJob.dueDate)

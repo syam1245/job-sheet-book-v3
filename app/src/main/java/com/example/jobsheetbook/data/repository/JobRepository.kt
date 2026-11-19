@@ -6,10 +6,14 @@ import androidx.paging.PagingData
 import androidx.paging.map
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
+import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
+import com.example.jobsheetbook.data.local.DevicePasswordCrypto
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
+import com.example.jobsheetbook.data.local.entities.JobDeletionEntity
+import android.database.sqlite.SQLiteConstraintException
 import com.example.jobsheetbook.data.mappers.toDomain
 import com.example.jobsheetbook.data.mappers.toEntity
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
@@ -27,11 +31,14 @@ import com.example.jobsheetbook.util.PhoneNormalizer
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 
+class JobIdConflictException(cause: Throwable? = null) : IllegalStateException("Job ID already exists", cause)
+
 @Singleton
 class JobRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val customerDao: CustomerDao,
     private val jobDao: JobDao,
+    private val jobDeletionDao: JobDeletionDao,
     private val jobEventDao: JobEventDao,
     private val syncManager: FirestoreSyncManager
 ) {
@@ -137,7 +144,15 @@ class JobRepository @Inject constructor(
     suspend fun unarchiveRecentDelivered(cutoff: Long) =
         jobDao.unarchiveRecentDelivered(cutoff, System.currentTimeMillis())
     
-    fun getOverdueJobs(): Flow<List<Job>> = jobDao.getOverdueJobs().map { list -> list.map { it.toDomain() } }
+    fun getOverdueJobs(): Flow<List<Job>> {
+        val startOfToday = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return jobDao.getOverdueJobs(startOfToday).map { list -> list.map { it.toDomain() } }
+    }
     fun getUrgentJobs(): Flow<List<Job>> {
         val (tomorrowStart, thirdDayStart) = urgentDateBounds()
         return jobDao.getUrgentJobs(tomorrowStart, thirdDayStart).map { list -> list.map { it.toDomain() } }
@@ -175,7 +190,11 @@ class JobRepository @Inject constructor(
         val jobEntity = job.toEntity()
         val now = System.currentTimeMillis()
         val updatedJob = jobEntity.copy(lastModified = now)
-        val insertedId = jobDao.insertJob(updatedJob)
+        val insertedId = try {
+            jobDao.insertJob(updatedJob)
+        } catch (e: SQLiteConstraintException) {
+            throw JobIdConflictException(e)
+        }
         uploadSafely("Job upload") { syncManager.uploadJob(updatedJob) }
         return insertedId
     }
@@ -187,7 +206,15 @@ class JobRepository @Inject constructor(
         } else jobEntity
         val existingJob = jobDao.getJobById(jobEntity.jobId)
         if (existingJob != null) {
-            val dataChanged = existingJob.copy(lastModified = 0L) != normalizedJob.copy(lastModified = 0L)
+            val existingForComparison = existingJob.copy(
+                devicePassword = DevicePasswordCrypto.decrypt(existingJob.devicePassword),
+                lastModified = 0L
+            )
+            val normalizedForComparison = normalizedJob.copy(
+                devicePassword = job.devicePassword,
+                lastModified = 0L
+            )
+            val dataChanged = existingForComparison != normalizedForComparison
             if (!dataChanged) {
                 return 
             }
@@ -235,6 +262,9 @@ class JobRepository @Inject constructor(
         return jobDao.getJobByIdIncludingDeleted(jobId)?.toDomain()
     }
 
+    suspend fun isPermanentlyDeleted(jobId: Long): Boolean =
+        jobDeletionDao.isPermanentlyDeleted(jobId)
+
     fun getDeletedJobs(query: String): Flow<List<Job>> =
         jobDao.searchDeletedJobs(query.trim()).map { jobs -> jobs.map { it.toDomain() } }
 
@@ -255,19 +285,20 @@ class JobRepository @Inject constructor(
     }
 
     suspend fun permanentlyDeleteJob(jobId: Long): Boolean {
-        // Complete cloud cleanup before removing the local copy. If the cloud delete fails,
-        // retaining the local record prevents the next sync from importing it again.
+        // Persist the tombstone before removing local rows. It remains available to sync
+        // even if the process stops or Firestore is unavailable during deletion.
+        val deletedAt = System.currentTimeMillis()
+        jobDeletionDao.upsert(JobDeletionEntity(jobId = jobId, deletedAt = deletedAt))
+        jobDao.deleteJobPermanently(jobId)
+        jobEventDao.deleteEventsForJobPermanently(jobId)
+
         try {
-            syncManager.deleteJobPermanentlyFromCloud(jobId)
+            syncManager.deleteJobPermanentlyFromCloud(jobId, deletedAt)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("JobRepository", "Permanent job deletion failed; local data is retained", e)
-            return false
+            android.util.Log.w("JobRepository", "Permanent deletion queued for cloud sync", e)
         }
-
-        jobDao.deleteJobPermanently(jobId)
-        jobEventDao.deleteEventsForJobPermanently(jobId)
         return true
     }
 
@@ -276,12 +307,7 @@ class JobRepository @Inject constructor(
     }
 
     suspend fun getNextJobId(): Long {
-        val maxId = jobDao.getMaxJobId()
-        return if (maxId == null || maxId < 12983) {
-            12983
-        } else {
-            maxId + 1
-        }
+        return jobDao.allocateNextJobId()
     }
 
     fun getEventsForJob(jobId: Long): Flow<List<JobEventEntity>> {

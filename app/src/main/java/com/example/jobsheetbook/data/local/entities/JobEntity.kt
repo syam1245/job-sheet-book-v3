@@ -99,7 +99,6 @@ data class JobEntity(
             "make" to make,
             "model" to model,
             "serialNumber" to serialNumber,
-            "devicePassword" to devicePassword,
             "remarks" to remarks,
             "status" to status,
             "imagePaths" to imagePaths,
@@ -138,7 +137,8 @@ data class JobEntity(
                 make = (map["make"] as? String) ?: "",
                 model = (map["model"] as? String) ?: "",
                 serialNumber = (map["serialNumber"] as? String) ?: "",
-                devicePassword = (map["devicePassword"] as? String) ?: "",
+                // Device passwords are device-local secrets and are never imported from cloud data.
+                devicePassword = "",
                 remarks = (map["remarks"] as? String) ?: "",
                 status = (map["status"] as? String) ?: "Received",
                 imagePaths = (map["imagePaths"] as? List<String>) ?: emptyList(),

@@ -3,19 +3,25 @@ package com.example.jobsheetbook.data.sync
 import android.util.Log
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
+import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
+import com.example.jobsheetbook.data.local.entities.JobDeletionEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.repository.ChipLevelInfo
 import com.example.jobsheetbook.data.repository.ChipLevelRepository
+import com.example.jobsheetbook.data.repository.PartsOrderRepository
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,20 +40,107 @@ data class SyncResult(
 class FirestoreSyncManager @Inject constructor(
     private val firestore: FirebaseFirestore,
     private val jobDao: JobDao,
+    private val jobDeletionDao: JobDeletionDao,
     private val customerDao: CustomerDao,
     private val jobEventDao: JobEventDao,
-    private val chipLevelRepo: ChipLevelRepository
+    private val chipLevelRepo: ChipLevelRepository,
+    private val partsOrderRepo: PartsOrderRepository
 ) {
     private val TAG = "FirestoreSyncManager"
+    private val syncMutex = Mutex()
     private val _lastSyncTime = MutableStateFlow<Long?>(null)
     val lastSyncTime: StateFlow<Long?> = _lastSyncTime.asStateFlow()
 
-    suspend fun syncOnce() {
+    /**
+     * Merge durable deletion markers before syncing jobs. The marker is authoritative even
+     * when another device still has an old local copy of the deleted job.
+     */
+    private suspend fun reconcilePermanentDeletions(): Set<Long> {
+        val localTombstones = jobDeletionDao.getAll().associateBy { it.jobId }
+        val remoteSnapshot = firestore.collection("job_deletions").get().await()
+        val remoteTombstones = remoteSnapshot.documents.mapNotNull { document ->
+            val data = document.data ?: emptyMap()
+            JobDeletionEntity.fromMap(data, document.id)
+        }.associateBy { it.jobId }
+
+        val merged = (localTombstones.keys + remoteTombstones.keys).associateWith { jobId ->
+            val local = localTombstones[jobId]
+            val remote = remoteTombstones[jobId]
+            when {
+                local == null -> remote!!
+                remote == null -> local
+                remote.deletedAt > local.deletedAt -> remote
+                else -> local
+            }
+        }
+
+        if (merged.isNotEmpty()) {
+            jobDeletionDao.upsertAll(merged.values.toList())
+        }
+
+        val tombstonesToUpload = merged.values.filter { tombstone ->
+            val remote = remoteTombstones[tombstone.jobId]
+            remote == null || tombstone.deletedAt > remote.deletedAt
+        }
+        tombstonesToUpload.chunked(450).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { tombstone ->
+                batch.set(
+                    firestore.collection("job_deletions").document(tombstone.jobId.toString()),
+                    tombstone.toMap(),
+                    SetOptions.merge()
+                )
+            }
+            batch.commit().await()
+        }
+
+        val jobIds = merged.keys.toList()
+        val localChipIds = chipLevelRepo.getAllRecords().asSequence()
+            .map { it.jobId }
+            .filter { it in merged }
+            .distinct()
+            .toList()
+        val localPartsIds = partsOrderRepo.partsData.value.keys.filter { it in merged }
+        jobIds.chunked(450).forEach { chunk ->
+            val existingJobs = jobDao.getExistingJobIds(chunk)
+            if (existingJobs.isNotEmpty()) jobDao.deleteJobsPermanently(existingJobs)
+            val existingEventJobs = jobEventDao.getExistingEventJobIds(chunk)
+            if (existingEventJobs.isNotEmpty()) jobEventDao.deleteEventsForJobsPermanently(existingEventJobs)
+        }
+        localChipIds.forEach(chipLevelRepo::permanentlyDeleteChipLevelInfo)
+        localPartsIds.forEach(partsOrderRepo::clearState)
+        return merged.keys
+    }
+
+    private suspend fun deleteCloudDocuments(
+        documents: List<com.google.firebase.firestore.DocumentReference>
+    ) {
+        documents.chunked(450).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { document -> batch.delete(document) }
+            batch.commit().await()
+        }
+    }
+
+    private suspend fun removeLegacyCloudPasswords(
+        documents: List<com.google.firebase.firestore.DocumentReference>
+    ) {
+        documents.chunked(450).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { document ->
+                batch.update(document, "devicePassword", FieldValue.delete())
+            }
+            batch.commit().await()
+        }
+    }
+
+    suspend fun syncOnce() = syncMutex.withLock {
         performInitialCatchUp()
     }
 
     private suspend fun performInitialCatchUp() {
         try {
+            val permanentlyDeletedIds = reconcilePermanentDeletions()
             // ── Jobs ─────────────────────────────────────────────────────────
             Log.d(TAG, "CatchUp: localJobCount=${jobDao.getMaxJobId() ?: 0}")
 
@@ -60,16 +153,25 @@ class FirestoreSyncManager @Inject constructor(
 
             val localJobsMap = jobDao.getAllJobsList().associateBy { it.jobId }
             val jobsToInsert = mutableListOf<JobEntity>()
+            val deletedRemoteJobs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            val legacyPasswordJobs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
             for (doc in remoteJobs.documents) {
                 val data = doc.data ?: continue
                 try {
+                    if (data.containsKey("devicePassword")) legacyPasswordJobs.add(doc.reference)
                     val remoteJob = JobEntity.fromMap(data)
+                    if (remoteJob.jobId in permanentlyDeletedIds) {
+                        deletedRemoteJobs.add(doc.reference)
+                        continue
+                    }
                     val localJob = localJobsMap[remoteJob.jobId]
                     if (localJob == null || remoteJob.lastModified > localJob.lastModified) {
-                        jobsToInsert.add(remoteJob)
+                        jobsToInsert.add(remoteJob.copy(devicePassword = localJob?.devicePassword.orEmpty()))
                     }
                 } catch (e: Exception) { Log.e(TAG, "Job Sync Parse Error: ${doc.id}", e) }
             }
+            removeLegacyCloudPasswords(legacyPasswordJobs)
+            deleteCloudDocuments(deletedRemoteJobs)
             if (jobsToInsert.isNotEmpty()) {
                 jobDao.insertJobs(jobsToInsert)
             }
@@ -99,11 +201,16 @@ class FirestoreSyncManager @Inject constructor(
             // ── ChipLevel ────────────────────────────────────────────────────
             val remoteChipLevel = firestore.collection("chiplevel_tracker").get().await()
             val localChipLevel = chipLevelRepo.getAllRecords().associateBy { it.jobId }
+            val deletedRemoteChipRecords = mutableListOf<com.google.firebase.firestore.DocumentReference>()
 
             for (doc in remoteChipLevel.documents) {
                 val data = doc.data ?: continue
                 try {
                     val remoteInfo = ChipLevelInfo.fromMap(data)
+                    if (remoteInfo.jobId in permanentlyDeletedIds) {
+                        deletedRemoteChipRecords.add(doc.reference)
+                        continue
+                    }
                     val localInfo = localChipLevel[remoteInfo.jobId]
                     if (localInfo == null || remoteInfo.lastSyncUpdate > localInfo.lastSyncUpdate) {
                         if (remoteInfo.isDeleted) {
@@ -114,23 +221,30 @@ class FirestoreSyncManager @Inject constructor(
                     }
                 } catch (e: Exception) { Log.e(TAG, "ChipLevel Sync Error: ${doc.id}", e) }
             }
+            deleteCloudDocuments(deletedRemoteChipRecords)
 
             // ── Job Events ───────────────────────────────────────────────────
             try {
                 val remoteEvents = firestore.collectionGroup("job_events").get().await()
                 val localEventsMap = jobEventDao.getAllEventsList().associateBy { it.eventId }
                 val eventsToInsert = mutableListOf<JobEventEntity>()
+                val deletedRemoteEvents = mutableListOf<com.google.firebase.firestore.DocumentReference>()
 
                 for (doc in remoteEvents.documents) {
                     val data = doc.data ?: continue
                     try {
                         val remoteEvent = JobEventEntity.fromMap(data)
+                        if (remoteEvent.jobId in permanentlyDeletedIds) {
+                            deletedRemoteEvents.add(doc.reference)
+                            continue
+                        }
                         val localEvent = localEventsMap[remoteEvent.eventId]
                         if (localEvent == null || remoteEvent.lastModified > localEvent.lastModified) {
                             eventsToInsert.add(remoteEvent)
                         }
                     } catch (e: Exception) { Log.e(TAG, "Event Sync Error: ${doc.id}", e) }
                 }
+                deleteCloudDocuments(deletedRemoteEvents)
                 if (eventsToInsert.isNotEmpty()) {
                     jobEventDao.insertEvents(eventsToInsert)
                 }
@@ -159,7 +273,8 @@ class FirestoreSyncManager @Inject constructor(
     // Full bidirectional sync is used by both the background worker and manual action.
     // It is intended for current data volumes (<5000 jobs).
     // Add cursor-based pagination before the dataset grows beyond that scale.
-    suspend fun performFullManualSync(): SyncResult = withContext(Dispatchers.IO) {
+    suspend fun performFullManualSync(): SyncResult = syncMutex.withLock {
+        withContext(Dispatchers.IO) {
         try {
             var jobsUpdatedLocally = 0
             var jobsUploadedToCloud = 0
@@ -167,19 +282,29 @@ class FirestoreSyncManager @Inject constructor(
             var chipLevelSynced = 0
 
             Log.d(TAG, "ManualSync: Starting full bidirectional sync")
+            val permanentlyDeletedIds = reconcilePermanentDeletions()
 
             // 1. Sync Jobs
             val remoteJobsSnapshots = firestore.collection("jobs").get().await()
             val remoteJobsMap = mutableMapOf<Long, JobEntity>()
+            val deletedRemoteJobs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            val legacyPasswordJobs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
             for (doc in remoteJobsSnapshots.documents) {
                 val data = doc.data ?: continue
                 try {
+                    if (data.containsKey("devicePassword")) legacyPasswordJobs.add(doc.reference)
                     val remoteJob = JobEntity.fromMap(data)
+                    if (remoteJob.jobId in permanentlyDeletedIds) {
+                        deletedRemoteJobs.add(doc.reference)
+                        continue
+                    }
                     remoteJobsMap[remoteJob.jobId] = remoteJob
                 } catch (e: Exception) {
                     Log.e(TAG, "Error parsing remote job: ${doc.id}", e)
                 }
             }
+            removeLegacyCloudPasswords(legacyPasswordJobs)
+            deleteCloudDocuments(deletedRemoteJobs)
 
             val localJobsList = jobDao.getAllJobsList()
             val localJobsMap = localJobsList.associateBy { it.jobId }
@@ -188,7 +313,7 @@ class FirestoreSyncManager @Inject constructor(
             for ((jobId, remoteJob) in remoteJobsMap) {
                 val localJob = localJobsMap[jobId]
                 if (localJob == null || remoteJob.lastModified > localJob.lastModified) {
-                    jobsToInsert.add(remoteJob)
+                    jobsToInsert.add(remoteJob.copy(devicePassword = localJob?.devicePassword.orEmpty()))
                     jobsUpdatedLocally++
                 } else if (localJob.lastModified > remoteJob.lastModified) {
                     uploadJob(localJob)
@@ -251,10 +376,15 @@ class FirestoreSyncManager @Inject constructor(
                 val remoteChipSnapshots = firestore.collection("chiplevel_tracker").get().await()
                 val remoteChipMap = mutableMapOf<Long, ChipLevelInfo>()
                 val localChipMap = chipLevelRepo.getAllRecords().associateBy { it.jobId }
+                val deletedRemoteChipRecords = mutableListOf<com.google.firebase.firestore.DocumentReference>()
                 for (doc in remoteChipSnapshots.documents) {
                     val data = doc.data ?: continue
                     try {
                         val remoteInfo = ChipLevelInfo.fromMap(data)
+                        if (remoteInfo.jobId in permanentlyDeletedIds) {
+                            deletedRemoteChipRecords.add(doc.reference)
+                            continue
+                        }
                         remoteChipMap[remoteInfo.jobId] = remoteInfo
                         val localInfo = localChipMap[remoteInfo.jobId]
                         if (localInfo == null || remoteInfo.lastSyncUpdate > localInfo.lastSyncUpdate) {
@@ -269,6 +399,7 @@ class FirestoreSyncManager @Inject constructor(
                         Log.e(TAG, "Error parsing remote chip-level info: ${doc.id}", e)
                     }
                 }
+                deleteCloudDocuments(deletedRemoteChipRecords)
 
                 val localModifiedChips = chipLevelRepo.getAllRecords()
                 for (localInfo in localModifiedChips) {
@@ -290,12 +421,17 @@ class FirestoreSyncManager @Inject constructor(
                 val localEventsMap = localEventsList.associateBy { it.eventId }
                 val remoteEventsMap = mutableMapOf<String, JobEventEntity>()
                 val eventsToInsert = mutableListOf<JobEventEntity>()
+                val deletedRemoteEvents = mutableListOf<com.google.firebase.firestore.DocumentReference>()
                 var eventsSynced = 0
 
                 for (doc in remoteEventsSnap.documents) {
                     val data = doc.data ?: continue
                     try {
                         val remoteEvent = JobEventEntity.fromMap(data)
+                        if (remoteEvent.jobId in permanentlyDeletedIds) {
+                            deletedRemoteEvents.add(doc.reference)
+                            continue
+                        }
                         remoteEventsMap[remoteEvent.eventId] = remoteEvent
                         val localEvent = localEventsMap[remoteEvent.eventId]
                         if (localEvent == null || remoteEvent.lastModified > localEvent.lastModified) {
@@ -304,6 +440,7 @@ class FirestoreSyncManager @Inject constructor(
                         }
                     } catch (e: Exception) { Log.e(TAG, "Event Sync Error", e) }
                 }
+                deleteCloudDocuments(deletedRemoteEvents)
 
                 if (eventsToInsert.isNotEmpty()) {
                     jobEventDao.insertEvents(eventsToInsert)
@@ -341,12 +478,22 @@ class FirestoreSyncManager @Inject constructor(
                 message = e.localizedMessage ?: "Sync failed. Please check your internet connection."
             )
         }
+        }
     }
 
     suspend fun uploadJob(job: JobEntity) {
+        if (jobDeletionDao.isPermanentlyDeleted(job.jobId)) {
+            // A stale editor or queued upload must not resurrect a permanently deleted job.
+            jobDao.deleteJobPermanently(job.jobId)
+            jobEventDao.deleteEventsForJobPermanently(job.jobId)
+            return
+        }
         try {
             firestore.collection("jobs").document(job.jobId.toString())
-                .set(job.toMap(), SetOptions.merge()).await()
+                .set(
+                    job.toMap() + ("devicePassword" to FieldValue.delete()),
+                    SetOptions.merge()
+                ).await()
         } catch (e: Exception) {
             Log.e(TAG, "Upload Job Fail", e)
             throw e
@@ -365,6 +512,10 @@ class FirestoreSyncManager @Inject constructor(
 
     suspend fun uploadEvent(event: JobEventEntity) {
         withContext(Dispatchers.IO) {
+            if (jobDeletionDao.isPermanentlyDeleted(event.jobId)) {
+                jobEventDao.deleteEventsForJobPermanently(event.jobId)
+                return@withContext
+            }
             try {
                 // Include soft-deleted jobs so event tombstones stay in the same
                 // customer subcollection as their original cloud records.
@@ -409,7 +560,7 @@ class FirestoreSyncManager @Inject constructor(
         }
     }
 
-    suspend fun deleteJobPermanentlyFromCloud(jobId: Long) {
+    suspend fun deleteJobPermanentlyFromCloud(jobId: Long, deletedAt: Long) {
         try {
             // Events live in customer subcollections, so deleting the job document does
             // not remove them. Try to remove the history, but do not let collection-group
@@ -420,11 +571,7 @@ class FirestoreSyncManager @Inject constructor(
                     .get()
                     .await()
 
-                remoteEvents.documents.chunked(500).forEach { chunk ->
-                    val batch = firestore.batch()
-                    chunk.forEach { document -> batch.delete(document.reference) }
-                    batch.commit().await()
-                }
+                deleteCloudDocuments(remoteEvents.documents.map { it.reference })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -432,6 +579,11 @@ class FirestoreSyncManager @Inject constructor(
             }
 
             val batch = firestore.batch()
+            batch.set(
+                firestore.collection("job_deletions").document(jobId.toString()),
+                JobDeletionEntity(jobId = jobId, deletedAt = deletedAt).toMap(),
+                SetOptions.merge()
+            )
             batch.delete(firestore.collection("jobs").document(jobId.toString()))
             batch.delete(firestore.collection("chiplevel_tracker").document(jobId.toString()))
             batch.commit().await()

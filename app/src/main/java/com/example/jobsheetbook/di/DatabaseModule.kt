@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
+import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
 import dagger.Module
 import dagger.Provides
@@ -31,10 +32,13 @@ object DatabaseModule {
             AppDatabase.MIGRATION_8_9,
             AppDatabase.MIGRATION_9_10,
             AppDatabase.MIGRATION_10_11,
-            AppDatabase.MIGRATION_9_11
+            AppDatabase.MIGRATION_9_11,
+            AppDatabase.MIGRATION_11_12,
+            AppDatabase.MIGRATION_12_13
         )
-        .fallbackToDestructiveMigration()
-        .fallbackToDestructiveMigrationOnDowngrade()
+        // Never silently erase a user's job history when a migration path is missing.
+        // Supported upgrades (v6+) use the explicit migrations above. Older or newer
+        // unsupported schemas must remain intact until a correct migration is available.
         .build()
     }
 
@@ -46,6 +50,11 @@ object DatabaseModule {
     @Provides
     fun provideJobDao(database: AppDatabase): JobDao {
         return database.jobDao()
+    }
+
+    @Provides
+    fun provideJobDeletionDao(database: AppDatabase): JobDeletionDao {
+        return database.jobDeletionDao()
     }
 
     @Provides

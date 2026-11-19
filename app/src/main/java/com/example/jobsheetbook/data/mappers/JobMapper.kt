@@ -1,6 +1,7 @@
 package com.example.jobsheetbook.data.mappers
 
 import com.example.jobsheetbook.data.local.entities.JobEntity
+import com.example.jobsheetbook.data.local.DevicePasswordCrypto
 import com.example.jobsheetbook.domain.models.Job
 import com.example.jobsheetbook.domain.models.JobStatus
 import com.example.jobsheetbook.domain.models.WALK_IN_NAME
@@ -15,7 +16,7 @@ fun JobEntity.toDomain(): Job {
         make = this.make,
         model = this.model,
         serialNumber = this.serialNumber,
-        devicePassword = this.devicePassword,
+        devicePassword = DevicePasswordCrypto.decrypt(this.devicePassword),
         remarks = this.remarks,
         status = JobStatus.fromString(this.status),
         rawStatus = this.status,
@@ -44,7 +45,7 @@ fun Job.toEntity(): JobEntity {
         make = this.make,
         model = this.model,
         serialNumber = this.serialNumber,
-        devicePassword = this.devicePassword,
+        devicePassword = DevicePasswordCrypto.encrypt(this.devicePassword),
         remarks = this.remarks,
         status = if (this.status == JobStatus.UNKNOWN) this.rawStatus else this.status.value,
         imagePaths = this.imagePaths,

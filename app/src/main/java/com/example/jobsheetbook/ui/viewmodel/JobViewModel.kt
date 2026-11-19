@@ -10,6 +10,7 @@ import com.example.jobsheetbook.data.mappers.toDomain
 import com.example.jobsheetbook.data.repository.ChipLevelInfo
 import com.example.jobsheetbook.data.repository.ChipLevelRepository
 import com.example.jobsheetbook.data.repository.JobRepository
+import com.example.jobsheetbook.data.repository.JobIdConflictException
 import com.example.jobsheetbook.data.repository.NotificationStateRepository
 import com.example.jobsheetbook.data.repository.PartsOrderRepository
 import com.example.jobsheetbook.data.repository.PartsOrderState
@@ -995,6 +996,10 @@ class JobViewModel @Inject constructor(
 
             val existingTarget = repository.getJobByIdIncludingDeleted(finalJobId)
             val isEditingSameId = uiState.isEditing && finalJobId == uiState.editingJobId
+            if (repository.isPermanentlyDeleted(finalJobId)) {
+                _jobFormUiState.update { it.copy(jobIdError = "This Job ID was permanently deleted and cannot be reused") }
+                return@launch
+            }
             if (existingTarget != null && !isEditingSameId) {
                 _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists") }
                 return@launch
@@ -1070,37 +1075,43 @@ class JobViewModel @Inject constructor(
                 lineItems = persistedLineItems
             )
             
-            if (uiState.isEditing) {
-                manageJobUseCase.updateJob(job)
-                val tracker = chipLevelRepo.getChipLevelInfo(finalJobId)
-                if (tracker != null && uiState.finalCost > 0 && tracker.finalCost != uiState.finalCost) {
-                    val updatedTracker = tracker.copy(finalCost = uiState.finalCost)
-                    chipLevelRepo.saveChipLevelInfo(updatedTracker)
-                    repository.uploadChipLevelInfo(updatedTracker)
+            var savedJobId = job.jobId
+            try {
+                if (uiState.isEditing) {
+                    manageJobUseCase.updateJob(job)
+                    val tracker = chipLevelRepo.getChipLevelInfo(finalJobId)
+                    if (tracker != null && uiState.finalCost > 0 && tracker.finalCost != uiState.finalCost) {
+                        val updatedTracker = tracker.copy(finalCost = uiState.finalCost)
+                        chipLevelRepo.saveChipLevelInfo(updatedTracker)
+                        repository.uploadChipLevelInfo(updatedTracker)
+                    }
+                    repository.insertEvent(JobEventEntity(jobId = job.jobId, eventType = "NOTE", description = "Job details updated"))
+                } else if (isQuickSave) {
+                    savedJobId = manageJobUseCase.saveJob(job)
+                    repository.insertEvent(
+                        JobEventEntity(
+                            jobId = savedJobId,
+                            eventType = "STATUS_CHANGE",
+                            description = "Job created (Quick job)"
+                        )
+                    )
+                    repository.insertEvent(
+                        JobEventEntity(
+                            jobId = savedJobId,
+                            eventType = "STATUS_CHANGE",
+                            description = "Delivered (Final handover date & time)"
+                        )
+                    )
+                } else {
+                    savedJobId = manageJobUseCase.saveJob(job)
+                    repository.insertEvent(JobEventEntity(jobId = savedJobId, eventType = "STATUS_CHANGE", description = "Job created with status 'Received'"))
                 }
-                repository.insertEvent(JobEventEntity(jobId = job.jobId, eventType = "NOTE", description = "Job details updated"))
-            } else if (isQuickSave) {
-                manageJobUseCase.saveJob(job)
-                repository.insertEvent(
-                    JobEventEntity(
-                        jobId = job.jobId,
-                        eventType = "STATUS_CHANGE",
-                        description = "Job created (Quick job)"
-                    )
-                )
-                repository.insertEvent(
-                    JobEventEntity(
-                        jobId = job.jobId,
-                        eventType = "STATUS_CHANGE",
-                        description = "Delivered (Final handover date & time)"
-                    )
-                )
-            } else {
-                manageJobUseCase.saveJob(job)
-                repository.insertEvent(JobEventEntity(jobId = job.jobId, eventType = "STATUS_CHANGE", description = "Job created with status 'Received'"))
+            } catch (e: JobIdConflictException) {
+                _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists. Please choose another ID.") }
+                return@launch
             }
             _refreshTrigger.update { it + 1 }
-            onComplete(job.jobId)
+            onComplete(savedJobId)
             resetForm()
         }
     }

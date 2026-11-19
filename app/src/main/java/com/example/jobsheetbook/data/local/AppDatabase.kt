@@ -7,20 +7,24 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
+import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
+import com.example.jobsheetbook.data.local.entities.JobDeletionEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
+import com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity
 
 @Database(
-    entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class],
-    version = 11,
+    entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class, JobDeletionEntity::class, JobIdSequenceEntity::class],
+    version = 13,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun customerDao(): CustomerDao
     abstract fun jobDao(): JobDao
+    abstract fun jobDeletionDao(): JobDeletionDao
     abstract fun jobEventDao(): JobEventDao
 
     companion object {
@@ -169,6 +173,57 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_9_11 = object : Migration(9, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 migrateJobsTableToV11(db)
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `job_deletions` (
+                        `jobId` INTEGER NOT NULL,
+                        `deletedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`jobId`)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `job_id_sequence` (
+                        `id` INTEGER NOT NULL,
+                        `nextId` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT OR IGNORE INTO `job_id_sequence` (`id`, `nextId`)
+                    VALUES (
+                        1,
+                        MAX(
+                            12983,
+                            COALESCE((SELECT MAX(`jobId`) + 1 FROM `jobs`), 12983),
+                            COALESCE((SELECT MAX(`jobId`) + 1 FROM `job_deletions`), 12983)
+                        )
+                    )
+                """.trimIndent())
+
+                val cursor = db.query("SELECT `jobId`, `devicePassword` FROM `jobs` WHERE `devicePassword` != ''")
+                val legacyPasswords = mutableListOf<Pair<Long, String>>()
+                try {
+                    while (cursor.moveToNext()) {
+                        legacyPasswords += cursor.getLong(0) to cursor.getString(1)
+                    }
+                } finally {
+                    cursor.close()
+                }
+                legacyPasswords.forEach { (jobId, password) ->
+                    db.execSQL(
+                        "UPDATE `jobs` SET `devicePassword` = ? WHERE `jobId` = ?",
+                        arrayOf(DevicePasswordCrypto.encrypt(password), jobId)
+                    )
+                }
             }
         }
     }
