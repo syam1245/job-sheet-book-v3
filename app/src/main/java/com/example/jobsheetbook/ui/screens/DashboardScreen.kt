@@ -12,6 +12,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -83,31 +87,21 @@ fun DashboardScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                FloatingActionButton(
-                    onClick = onNewJobClick,
-                    containerColor = DashboardBlue,
-                    contentColor = Color.White,
-                    shape = CircleShape,
-                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp),
-                    modifier = Modifier.size(56.dp)
-                ) {
+            ExtendedFloatingActionButton(
+                onClick = onNewJobClick,
+                containerColor = DashboardBlue,
+                contentColor = Color.White,
+                shape = RoundedCornerShape(18.dp),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                icon = {
                     Icon(
                         Icons.Default.Add,
-                        contentDescription = "New Job",
-                        modifier = Modifier.size(28.dp)
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
                     )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "New Job",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                },
+                text = { Text("New job", fontWeight = FontWeight.SemiBold) }
+            )
         }
     ) { padding ->
         LazyColumn(
@@ -182,7 +176,11 @@ fun DashboardScreen(
 
             // ── List Header ──
             item {
-                JobListHeader(isSearching = searchQuery.isNotBlank())
+                JobListHeader(
+                    isSearching = searchQuery.isNotBlank(),
+                    selectedStatus = selectedStatusFilter,
+                    resultCount = filteredJobsCount
+                )
             }
 
             // ── Job List ──
@@ -191,18 +189,67 @@ fun DashboardScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(200.dp),
+                            .heightIn(min = 220.dp)
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            Icons.Outlined.Inventory,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.outline
+                        val hasSearch = searchQuery.isNotBlank()
+                        val hasStageFilter = selectedStatusFilter != null
+                        val emptyStageLabel = when (selectedStatusFilter) {
+                            "Work in-progress", "In Progress" -> "in-progress"
+                            "Chip-Level" -> "chip-level"
+                            "Old-Jobs" -> "older"
+                            else -> selectedStatusFilter?.lowercase().orEmpty()
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(64.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Inventory,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(30.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = when {
+                                hasSearch -> "No matching jobs"
+                                hasStageFilter -> "No $emptyStageLabel jobs"
+                                else -> "No jobs yet"
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Text("No jobs found", color = MaterialTheme.colorScheme.outline)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = when {
+                                hasSearch -> "Try another job ID, customer, phone or device."
+                                hasStageFilter -> "Try another stage or show all jobs."
+                                else -> "Create a job sheet to start tracking repairs here."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        when {
+                            hasSearch -> TextButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                                Text("Clear search")
+                            }
+                            hasStageFilter -> TextButton(onClick = { viewModel.onStatusFilterChange(null) }) {
+                                Text("Show all jobs")
+                            }
+                            else -> Button(onClick = onNewJobClick) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Create first job")
+                            }
+                        }
                     }
                 }
             } else {
@@ -226,15 +273,15 @@ fun DashboardScreen(
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Button(
+                            OutlinedButton(
                                 onClick = { viewModel.loadMoreJobs() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DashboardBlue,
-                                    contentColor = Color.White
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.primary
                                 )
                             ) {
                                 Icon(
@@ -273,38 +320,42 @@ private fun TopBarSection(onReportClick: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                "JOB SHEET BOOK",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontWeight = FontWeight.Black,
-                    fontSize = 28.sp
+                "Job Sheet Book",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.35).sp
                 ),
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
-                "Admin info solution",
-                style = MaterialTheme.typography.titleSmall.copy(
+                "Admin Info Solution · Haripad",
+                style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Medium
                 ),
-                color = DashboardBlue
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        
+
         IconButton(
             onClick = onReportClick,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer)
         ) {
             Icon(
                 imageVector = Icons.Default.Assessment,
-                contentDescription = "Daily Report",
-                tint = DashboardBlue,
-                modifier = Modifier.size(28.dp)
+                contentDescription = "Copy daily report",
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(23.dp)
             )
         }
     }
@@ -324,14 +375,34 @@ private fun StatusDashboardRow(
     selectedStatusFilter: String? = null,
     onStatusSelected: (String?) -> Unit = {}
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(IntrinsicSize.Max)
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Job overview",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Tap a stage to filter",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .height(IntrinsicSize.Max)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
         // For "Total" card
         Surface(
             modifier = Modifier
@@ -573,6 +644,7 @@ private fun StatusDashboardRow(
                 )
             }
         }
+        }
     }
 }
 
@@ -617,10 +689,11 @@ private fun SearchBarSection(
     query: String,
     onQueryChange: (String) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -630,7 +703,7 @@ private fun SearchBarSection(
             modifier = Modifier.weight(1f),
             placeholder = {
                 Text(
-                    "Search jobs (ID, name, phone, brand, issue...)",
+                    "Search ID, customer, phone, device or issue",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 1,
@@ -653,6 +726,8 @@ private fun SearchBarSection(
             },
             shape = RoundedCornerShape(14.dp),
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                 focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -706,7 +781,7 @@ private fun FilterChipsRow(
                 shape = RoundedCornerShape(20.dp),
                 color = if (isSelected) DashboardBlue else Color.Transparent,
                 border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.height(36.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -753,7 +828,20 @@ private fun FilterChipsRow(
 // ═══════════════════════════════════════════════════════
 
 @Composable
-private fun JobListHeader(isSearching: Boolean) {
+private fun JobListHeader(
+    isSearching: Boolean,
+    selectedStatus: String?,
+    resultCount: Int
+) {
+    val title = when {
+        isSearching -> "Search results"
+        selectedStatus == null -> "Jobs"
+        selectedStatus == "Work in-progress" || selectedStatus == "In Progress" -> "In progress"
+        selectedStatus == "Chip-Level" -> "Chip level"
+        selectedStatus == "Old-Jobs" -> "Older jobs"
+        else -> selectedStatus
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -762,11 +850,16 @@ private fun JobListHeader(isSearching: Boolean) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            if (isSearching) "Search Results — All Stages" else "Jobs",
+            title,
             style = MaterialTheme.typography.titleLarge.copy(
                 fontWeight = FontWeight.Bold
             ),
             color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "$resultCount ${if (resultCount == 1) "job" else "jobs"}",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -807,7 +900,7 @@ fun JobCard(
     val isReady = job.rawStatus == "Ready"
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         border = BorderStroke(
             width = if (isReady) 1.5.dp else 1.dp,
@@ -815,7 +908,7 @@ fun JobCard(
         ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick?.let { action ->
@@ -835,7 +928,7 @@ fun JobCard(
             // Left color stripe
             Box(
                 modifier = Modifier
-                    .width(8.dp)
+                    .width(6.dp)
                     .fillMaxHeight()
                     .background(
                         brush = androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -845,7 +938,7 @@ fun JobCard(
                                 statusColor.copy(alpha = 0.1f)
                             )
                         ),
-                        shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+                        shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
                     )
             )
 
@@ -853,7 +946,7 @@ fun JobCard(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
@@ -1045,11 +1138,11 @@ fun JobCard(
                         val daysUntilDue = (calDue.timeInMillis - calToday.timeInMillis) / (24*60*60*1000L)
                         
                         val (badgeColor, badgeText) = when {
-                            daysUntilDue < 0  -> Color(0xFFEF4444) to "Overdue ${-daysUntilDue}d"
-                            daysUntilDue == 0L -> Color(0xFFF97316) to "Due Today"
-                            daysUntilDue == 1L -> Color(0xFFEAB308) to "Due Tmrw"
-                            daysUntilDue in 2..3 -> Color(0xFFEAB308) to "Due in ${daysUntilDue}d"
-                            else -> Color(0xFF64748B) to "Due in ${daysUntilDue}d"
+                            daysUntilDue < 0 -> MaterialTheme.colorScheme.error to "Overdue ${-daysUntilDue}d"
+                            daysUntilDue == 0L -> MaterialTheme.colorScheme.secondary to "Due today"
+                            daysUntilDue == 1L -> MaterialTheme.colorScheme.secondary to "Due tomorrow"
+                            daysUntilDue in 2..3 -> MaterialTheme.colorScheme.secondary to "Due in ${daysUntilDue}d"
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant to "Due in ${daysUntilDue}d"
                         }
 
                         Box(
@@ -1076,12 +1169,10 @@ private fun getAgeBadgeText(createdAt: Long): String {
     val days = (diffMs / (1000 * 60 * 60 * 24)).toInt().coerceAtLeast(0)
     
     return when {
-        days <= 1 -> "TODAY"
-        days in 2..6 -> "${days}d"
-        days in 7..13 -> "${days}d"
-        days in 14..29 -> "${days}d"
-        days in 30..89 -> "${days / 7}w"
-        else -> "TOO OLD"
+        days <= 1 -> "Today"
+        days in 2..29 -> "Age ${days}d"
+        days in 30..89 -> "Age ${days / 7}w"
+        else -> "90+d"
     }
 }
 
