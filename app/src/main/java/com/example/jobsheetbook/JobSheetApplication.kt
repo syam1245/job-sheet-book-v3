@@ -23,54 +23,95 @@ class JobSheetApplication : Application(), Configuration.Provider {
     lateinit var notificationStateRepo: com.example.jobsheetbook.data.repository.NotificationStateRepository
 
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder()
-            .setWorkerFactory(workerFactory)
-            .build()
+        get() {
+            val builder = Configuration.Builder()
+            if (::workerFactory.isInitialized) {
+                builder.setWorkerFactory(workerFactory)
+            }
+            return builder.build()
+        }
 
     override fun onCreate() {
         super.onCreate()
         
-        // Manual Coil setup to reduce memory cache usage below standard 25% (Optimization)
-        val imageLoader = ImageLoader.Builder(this)
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(0.15) // 15% RAM limit
-                    .build()
+        // Global Uncaught Exception Handler to capture and persist any unexpected crash
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = java.io.StringWriter()
+                throwable.printStackTrace(java.io.PrintWriter(sw))
+                val stackTrace = sw.toString()
+                android.util.Log.e("CRASH_HANDLER", "FATAL CRASH in thread [${thread.name}]: $stackTrace")
+                
+                getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("last_crash_trace", stackTrace)
+                    .putString("last_crash_thread", thread.name)
+                    .putLong("last_crash_time", System.currentTimeMillis())
+                    .commit()
+                    
+                try {
+                    filesDir.resolve("last_crash.txt").writeText(stackTrace)
+                } catch (_: Exception) {}
+            } catch (e: Exception) {
+                android.util.Log.e("CRASH_HANDLER", "Failed to save crash log", e)
             }
-            .build()
-        Coil.setImageLoader(imageLoader)
+            defaultHandler?.uncaughtException(thread, throwable)
+        }
         
-        // Enqueue one-time sync request instead of real-time listener
-        val syncConstraints = androidx.work.Constraints.Builder()
-            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
-            .build()
+        try {
+            // Manual Coil setup to reduce memory cache usage below standard 25% (Optimization)
+            val imageLoader = ImageLoader.Builder(this)
+                .memoryCache {
+                    MemoryCache.Builder(this)
+                        .maxSizePercent(0.15) // 15% RAM limit
+                        .build()
+                }
+                .build()
+            Coil.setImageLoader(imageLoader)
+        } catch (e: Exception) {
+            android.util.Log.w("JobSheetApp", "Coil image loader setup warning", e)
+        }
+        
+        try {
+            // Enqueue one-time sync request instead of real-time listener
+            val syncConstraints = androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .build()
 
-        val syncRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.jobsheetbook.data.sync.SyncWorker>()
-            .setConstraints(syncConstraints)
-            .build()
+            val syncRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.jobsheetbook.data.sync.SyncWorker>()
+                .setConstraints(syncConstraints)
+                .build()
 
-        androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
-            "sync_on_launch",
-            androidx.work.ExistingWorkPolicy.KEEP,
-            syncRequest
-        )
+            androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
+                "sync_on_launch",
+                androidx.work.ExistingWorkPolicy.REPLACE,
+                syncRequest
+            )
 
-        val immediateNotificationRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.jobsheetbook.data.sync.NotificationWorker>()
-            .build()
+            val immediateNotificationRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.jobsheetbook.data.sync.NotificationWorker>()
+                .build()
 
-        androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
-            "notification_on_launch",
-            androidx.work.ExistingWorkPolicy.REPLACE,
-            immediateNotificationRequest
-        )
+            androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
+                "notification_on_launch",
+                androidx.work.ExistingWorkPolicy.REPLACE,
+                immediateNotificationRequest
+            )
 
-        scheduleWorkers()
+            scheduleWorkers()
+        } catch (e: Exception) {
+            android.util.Log.e("JobSheetApp", "WorkManager startup scheduling error", e)
+        }
 
-        // One-time migration: clear corrupted notification counts
-        // from before the incrementCount bug fix (migration version 1)
-        if (!notificationStateRepo.hasCompletedMigration(1)) {
-            notificationStateRepo.clearAllStates()
-            notificationStateRepo.markMigrationComplete(1)
+        try {
+            // One-time migration: clear corrupted notification counts
+            // from before the incrementCount bug fix (migration version 1)
+            if (::notificationStateRepo.isInitialized && !notificationStateRepo.hasCompletedMigration(1)) {
+                notificationStateRepo.clearAllStates()
+                notificationStateRepo.markMigrationComplete(1)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("JobSheetApp", "Notification state migration warning", e)
         }
     }
 

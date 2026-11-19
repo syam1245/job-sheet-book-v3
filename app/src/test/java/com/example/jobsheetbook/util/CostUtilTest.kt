@@ -6,8 +6,14 @@ import org.junit.Test
 class CostUtilTest {
 
     @Test
-    fun `job finalCost takes precedence when greater than zero`() {
+    fun `tracker finalCost takes precedence when greater than zero`() {
         val result = CostUtil.resolveFinalCost(jobFinalCost = 1500, trackerFinalCost = 1200)
+        assertEquals(1200, result)
+    }
+
+    @Test
+    fun `job finalCost is used when tracker finalCost is zero`() {
+        val result = CostUtil.resolveFinalCost(jobFinalCost = 1500, trackerFinalCost = 0)
         assertEquals(1500, result)
     }
 

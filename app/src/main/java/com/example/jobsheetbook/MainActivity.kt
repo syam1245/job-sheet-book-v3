@@ -29,6 +29,12 @@ import dagger.hilt.android.AndroidEntryPoint
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.example.jobsheetbook.data.local.AppPreferences
 import com.example.jobsheetbook.data.local.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,19 +56,43 @@ class MainActivity : ComponentActivity() {
         // Handle if needed
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        
+    fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    android.Manifest.permission.POST_NOTIFICATIONS
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            try {
+                if (ContextCompat.checkSelfPermission(
+                        this,
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                        requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+                            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                                owner.lifecycle.removeObserver(this)
+                                try {
+                                    if (ContextCompat.checkSelfPermission(
+                                            this@MainActivity,
+                                            android.Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } catch (e: Exception) {
+                                    android.util.Log.e("MainActivity", "Error launching notification permission onStart", e)
+                                }
+                            }
+                        })
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("MainActivity", "Error requesting notification permission", e)
             }
         }
+    }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         handleIntent(intent)
 
         enableEdgeToEdge()
@@ -103,6 +133,56 @@ private fun MainScreen(isDarkTheme: Boolean, activity: MainActivity) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        activity.requestNotificationPermission()
+    }
+
+    var crashLogToShow by remember {
+        val prefs = context.getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
+        val trace = prefs.getString("last_crash_trace", null)
+        val time = prefs.getLong("last_crash_time", 0L)
+        if (trace != null && (System.currentTimeMillis() - time < 24 * 60 * 60 * 1000L)) {
+            mutableStateOf<String?>(trace)
+        } else {
+            mutableStateOf<String?>(null)
+        }
+    }
+
+    if (crashLogToShow != null) {
+        val clearCrashPrefs = {
+            context.getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
+                .edit().remove("last_crash_trace").remove("last_crash_time").apply()
+            crashLogToShow = null
+        }
+        AlertDialog(
+            onDismissRequest = { clearCrashPrefs() },
+            title = { Text("App Error Detected") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "The app encountered an error on startup:\n\n${crashLogToShow}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Crash Log", crashLogToShow))
+                    clearCrashPrefs()
+                }) {
+                    Text("Copy Error & Close")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearCrashPrefs() }) {
+                    Text("Dismiss")
+                }
+            }
+        )
+    }
 
     val pendingNav by activity.pendingNavigation.collectAsState()
     LaunchedEffect(pendingNav, navBackStackEntry) {

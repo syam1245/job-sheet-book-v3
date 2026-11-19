@@ -98,6 +98,11 @@ class JobRepository @Inject constructor(
         ).flow.map { pagingData -> pagingData.map { it.toDomain() } }
     }
 
+    fun getDashboardSummaryCounts(): Flow<com.example.jobsheetbook.data.local.dao.DashboardSummaryCounts> {
+        val ninetyDaysAgo = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
+        return jobDao.getDashboardSummaryCounts(ninetyDaysAgo)
+    }
+
     fun getStatusCount(status: String): Flow<Int> = jobDao.getStatusCount(status)
     fun getTotalJobsCount(): Flow<Int> = jobDao.getTotalJobsCount()
     fun getActiveJobsCount(): Flow<Int> = jobDao.getActiveJobsCount()
@@ -246,6 +251,23 @@ class JobRepository @Inject constructor(
             val restoredEvent = event.copy(isDeleted = false, lastModified = timestamp)
             uploadSafely("Restored job event upload") { syncManager.uploadEvent(restoredEvent) }
         }
+        return true
+    }
+
+    suspend fun permanentlyDeleteJob(jobId: Long): Boolean {
+        // Complete cloud cleanup before removing the local copy. If the cloud delete fails,
+        // retaining the local record prevents the next sync from importing it again.
+        try {
+            syncManager.deleteJobPermanentlyFromCloud(jobId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("JobRepository", "Permanent job deletion failed; local data is retained", e)
+            return false
+        }
+
+        jobDao.deleteJobPermanently(jobId)
+        jobEventDao.deleteEventsForJobPermanently(jobId)
         return true
     }
 

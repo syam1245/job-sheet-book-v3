@@ -1,9 +1,34 @@
 package com.example.jobsheetbook.data.local.dao
 
+import androidx.annotation.Keep
 import androidx.paging.PagingSource
 import androidx.room.*
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import kotlinx.coroutines.flow.Flow
+
+@Keep
+data class DashboardSummaryCounts(
+    @ColumnInfo(name = "totalCount")
+    val totalCount: Int = 0,
+    @ColumnInfo(name = "activeCount")
+    val activeCount: Int = 0,
+    @ColumnInfo(name = "receivedCount")
+    val receivedCount: Int = 0,
+    @ColumnInfo(name = "readyCount")
+    val readyCount: Int = 0,
+    @ColumnInfo(name = "inProgressCount")
+    val inProgressCount: Int = 0,
+    @ColumnInfo(name = "chipLevelCount")
+    val chipLevelCount: Int = 0,
+    @ColumnInfo(name = "returnCount")
+    val returnCount: Int = 0,
+    @ColumnInfo(name = "deliveredCount")
+    val deliveredCount: Int = 0,
+    @ColumnInfo(name = "newestCount")
+    val newestCount: Int = 0,
+    @ColumnInfo(name = "oldJobsCount")
+    val oldJobsCount: Int = 0
+)
 
 @Dao
 interface JobDao {
@@ -118,6 +143,23 @@ interface JobDao {
     fun getOldJobsCount(ninetyDaysAgo: Long): Flow<Int>
 
     @Query("""
+        SELECT 
+            COUNT(*) AS totalCount,
+            COALESCE(SUM(CASE WHEN status NOT IN ('Delivered', 'Return') THEN 1 ELSE 0 END), 0) AS activeCount,
+            COALESCE(SUM(CASE WHEN status = 'Received' THEN 1 ELSE 0 END), 0) AS receivedCount,
+            COALESCE(SUM(CASE WHEN status = 'Ready' THEN 1 ELSE 0 END), 0) AS readyCount,
+            COALESCE(SUM(CASE WHEN status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending') THEN 1 ELSE 0 END), 0) AS inProgressCount,
+            COALESCE(SUM(CASE WHEN status LIKE '%Chip%Level%' OR status LIKE '%chip%level%' THEN 1 ELSE 0 END), 0) AS chipLevelCount,
+            COALESCE(SUM(CASE WHEN status = 'Return' THEN 1 ELSE 0 END), 0) AS returnCount,
+            COALESCE(SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END), 0) AS deliveredCount,
+            COALESCE(SUM(CASE WHEN status NOT IN ('Delivered', 'Return') THEN 1 ELSE 0 END), 0) AS newestCount,
+            COALESCE(SUM(CASE WHEN createdAt < :ninetyDaysAgo THEN 1 ELSE 0 END), 0) AS oldJobsCount
+        FROM jobs
+        WHERE isDeleted = 0
+    """)
+    fun getDashboardSummaryCounts(ninetyDaysAgo: Long): Flow<DashboardSummaryCounts>
+
+    @Query("""
         SELECT * FROM jobs 
         WHERE isDeleted = 0
         AND (:query != '' OR :status IS NULL OR :status IN ('Newest', 'Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
@@ -201,6 +243,9 @@ interface JobDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertJob(job: JobEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertJobs(jobs: List<JobEntity>)
+
     @Update
     suspend fun updateJob(job: JobEntity)
 
@@ -209,6 +254,9 @@ interface JobDao {
 
     @Query("UPDATE jobs SET isDeleted = 1, lastModified = :timestamp WHERE jobId = :jobId")
     suspend fun softDeleteJob(jobId: Long, timestamp: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM jobs WHERE jobId = :jobId")
+    suspend fun deleteJobPermanently(jobId: Long)
 
     @Query("SELECT MAX(jobId) FROM jobs")
     suspend fun getMaxJobId(): Long?

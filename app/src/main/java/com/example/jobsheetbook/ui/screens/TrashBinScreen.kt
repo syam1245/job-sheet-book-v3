@@ -13,20 +13,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.res.stringResource
+import com.example.jobsheetbook.R
 import com.example.jobsheetbook.util.PhoneNormalizer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -54,10 +60,58 @@ fun TrashBinScreen(
     viewModel: JobViewModel = hiltViewModel()
 ) {
     var query by remember { mutableStateOf("") }
+    var jobToDeletePermanently by remember { mutableStateOf<Job?>(null) }
     val deletedJobsFlow = remember(query) { viewModel.getDeletedJobs(query) }
     val deletedJobs by deletedJobsFlow.collectAsState(initial = emptyList())
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    if (jobToDeletePermanently != null) {
+        val targetJob = jobToDeletePermanently!!
+        AlertDialog(
+            onDismissRequest = { jobToDeletePermanently = null },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    stringResource(R.string.dialog_title_permanent_delete),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    stringResource(R.string.dialog_msg_permanent_delete, targetJob.displayId)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = targetJob
+                        jobToDeletePermanently = null
+                        viewModel.permanentlyDeleteJob(toDelete.jobId) { deleted ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (deleted) "${toDelete.displayId} permanently deleted"
+                                    else "This job could not be deleted"
+                                )
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.action_delete_permanently), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { jobToDeletePermanently = null },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -77,7 +131,7 @@ fun TrashBinScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Deleted jobs stay here until restored. Jobs are not permanently deleted from this screen.",
+                stringResource(R.string.trash_bin_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -102,15 +156,21 @@ fun TrashBinScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(deletedJobs, key = { it.jobId }) { job ->
-                        DeletedJobCard(job = job) {
-                            viewModel.restoreDeletedJob(job.jobId) { restored ->
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        if (restored) "${job.displayId} restored" else "This job could not be restored"
-                                    )
+                        DeletedJobCard(
+                            job = job,
+                            onRestore = {
+                                viewModel.restoreDeletedJob(job.jobId) { restored ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (restored) "${job.displayId} restored" else "This job could not be restored"
+                                        )
+                                    }
                                 }
+                            },
+                            onDeletePermanently = {
+                                jobToDeletePermanently = job
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -119,7 +179,11 @@ fun TrashBinScreen(
 }
 
 @Composable
-private fun DeletedJobCard(job: Job, onRestore: () -> Unit) {
+private fun DeletedJobCard(
+    job: Job,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit
+) {
     val date = remember(job.createdAt) {
         SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(job.createdAt))
     }
@@ -146,10 +210,32 @@ private fun DeletedJobCard(job: Job, onRestore: () -> Unit) {
             if (job.customerPhone.isNotBlank()) {
                 Text(PhoneNormalizer.formatForDisplay(job.customerPhone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = onRestore, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Restore Job")
+            Spacer(Modifier.size(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDeletePermanently,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.action_delete_permanently))
+                }
+                Button(
+                    onClick = onRestore,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.action_restore_job))
+                }
             }
         }
     }

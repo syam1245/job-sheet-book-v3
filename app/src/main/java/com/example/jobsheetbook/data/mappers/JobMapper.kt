@@ -29,7 +29,8 @@ fun JobEntity.toDomain(): Job {
         lastModified = this.lastModified,
         isDeleted = this.isDeleted,
         displayJobId = this.displayJobId,
-        isArchived = this.isArchived
+        isArchived = this.isArchived,
+        lineItems = this.lineItems
     )
 }
 
@@ -56,6 +57,7 @@ fun Job.toEntity(): JobEntity {
         lastModified = this.lastModified,
         isDeleted = this.isDeleted,
         displayJobId = this.displayJobId,
-        isArchived = this.isArchived
+        isArchived = this.isArchived,
+        lineItems = this.lineItems
     )
 }

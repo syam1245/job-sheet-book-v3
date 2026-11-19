@@ -143,12 +143,131 @@ class SerializationSafetyTest {
             "make", "model", "serialNumber", "devicePassword", "remarks",
             "status", "imagePaths", "accessories", "priority", "jobTypes",
             "dueDate", "pendingReason", "estimatedCost", "finalCost",
-            "lastModified", "isDeleted", "displayJobId", "isArchived"
+            "lastModified", "isDeleted", "displayJobId", "isArchived", "lineItems"
         )
         assertEquals(expectedKeys, jsonObject.keySet())
 
         val deserialized = gson.fromJson(json, JobEntity::class.java)
         assertEquals(entity, deserialized)
+    }
+
+    @Test
+    fun lineItem_serializedKeysMatchPropertyNames() {
+        val item = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "display_change",
+            name = "Display change",
+            variant = "FHD",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 2,
+            unitPrice = 5000
+        )
+        val json = gson.toJson(item)
+        val jsonObject = JsonParser.parseString(json).asJsonObject
+
+        val expectedKeys = setOf("catalogId", "name", "variant", "kind", "quantity", "unitPrice")
+        assertEquals(expectedKeys, jsonObject.keySet())
+        assertEquals("display_change", jsonObject.get("catalogId").asString)
+        assertEquals("Display change", jsonObject.get("name").asString)
+        assertEquals("FHD", jsonObject.get("variant").asString)
+        assertEquals("SPARE", jsonObject.get("kind").asString)
+        assertEquals(2, jsonObject.get("quantity").asInt)
+        assertEquals(5000, jsonObject.get("unitPrice").asInt)
+
+        val deserialized = gson.fromJson(json, com.example.jobsheetbook.domain.models.LineItem::class.java)
+        assertEquals(item, deserialized)
+    }
+
+    @Test
+    fun lineItemKind_enumSerializedNames() {
+        assertEquals("SPARE", com.example.jobsheetbook.domain.models.LineItemKind.SPARE.name)
+        assertEquals("SERVICE", com.example.jobsheetbook.domain.models.LineItemKind.SERVICE.name)
+        assertEquals("UPGRADE", com.example.jobsheetbook.domain.models.LineItemKind.UPGRADE.name)
+        assertEquals("SERVICE_CHARGE", com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE.name)
+    }
+
+    @Test
+    fun jobEntity_toMapAndFromMap_roundTripWithLineItems() {
+        val lineItems = listOf(
+            com.example.jobsheetbook.domain.models.LineItem(
+                catalogId = "display_change",
+                name = "Display change",
+                variant = null,
+                kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+                quantity = 1,
+                unitPrice = 5000
+            ),
+            com.example.jobsheetbook.domain.models.LineItem(
+                catalogId = null,
+                name = "Service charge",
+                variant = null,
+                kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE,
+                quantity = 1,
+                unitPrice = 500
+            )
+        )
+        val entity = JobEntity(
+            jobId = 1L,
+            customerPhone = "9876543210",
+            customerName = "John Doe",
+            createdAt = 1000L,
+            itemType = "Laptop",
+            make = "Dell",
+            model = "XPS",
+            serialNumber = "SN1",
+            devicePassword = "",
+            remarks = "Display change",
+            status = "Received",
+            imagePaths = emptyList(),
+            accessories = emptyMap(),
+            priority = "P1 Urgent",
+            jobTypes = emptyList(),
+            dueDate = null,
+            pendingReason = "",
+            estimatedCost = 5500,
+            finalCost = 5500,
+            lastModified = 2000L,
+            isDeleted = false,
+            displayJobId = "D-00001",
+            isArchived = false,
+            lineItems = lineItems
+        )
+
+        val map = entity.toMap()
+        assertTrue(map.containsKey("lineItems"))
+        val fromMapEntity = JobEntity.fromMap(map)
+
+        assertEquals(entity.jobId, fromMapEntity.jobId)
+        assertEquals(entity.lineItems, fromMapEntity.lineItems)
+        assertEquals(2, fromMapEntity.lineItems.size)
+        assertEquals("display_change", fromMapEntity.lineItems[0].catalogId)
+        assertEquals(5000, fromMapEntity.lineItems[0].unitPrice)
+        assertEquals(com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE, fromMapEntity.lineItems[1].kind)
+    }
+
+    @Test
+    fun jobEntity_fromMap_missingOrMalformedLineItemsReturnsEmptyList() {
+        val mapWithoutLineItems = mapOf<String, Any>(
+            "jobId" to 2L,
+            "customerPhone" to "1234567890",
+            "customerName" to "Jane",
+            "status" to "Received"
+        )
+        val entity1 = JobEntity.fromMap(mapWithoutLineItems)
+        assertEquals(emptyList<com.example.jobsheetbook.domain.models.LineItem>(), entity1.lineItems)
+
+        val mapWithMalformedLineItems = mapOf<String, Any>(
+            "jobId" to 3L,
+            "lineItems" to "not a list"
+        )
+        val entity2 = JobEntity.fromMap(mapWithMalformedLineItems)
+        assertEquals(emptyList<com.example.jobsheetbook.domain.models.LineItem>(), entity2.lineItems)
+
+        val mapWithMalformedElements = mapOf<String, Any>(
+            "jobId" to 4L,
+            "lineItems" to listOf("string item", 123)
+        )
+        val entity3 = JobEntity.fromMap(mapWithMalformedElements)
+        assertEquals(emptyList<com.example.jobsheetbook.domain.models.LineItem>(), entity3.lineItems)
     }
 
     @Test

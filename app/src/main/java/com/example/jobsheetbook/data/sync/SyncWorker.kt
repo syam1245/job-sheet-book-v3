@@ -20,8 +20,9 @@ class SyncWorker @AssistedInject constructor(
         val lastAutoSync = prefs.getLong("last_auto_sync", 0L)
         val currentTime = System.currentTimeMillis()
 
-        // Throttle: Only run auto-sync if 15 minutes have passed since the last successful sync
-        if (currentTime - lastAutoSync < 15 * 60 * 1000L) {
+        // Throttle: Only run auto-sync if 15 minutes have passed since the last successful sync.
+        // Never throttle initial sync if auto-sync has never succeeded yet.
+        if (lastAutoSync > 0L && currentTime - lastAutoSync < 15 * 60 * 1000L) {
             return Result.success()
         }
 

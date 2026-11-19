@@ -9,7 +9,10 @@ import com.google.gson.annotations.SerializedName
 @Keep
 @Entity(
     tableName = "job_events",
-    indices = [Index(value = ["jobId"])]
+    indices = [
+        Index(value = ["jobId"]),
+        Index(value = ["jobId", "isDeleted", "eventType", "timestamp"])
+    ]
 )
 data class JobEventEntity(
     @PrimaryKey

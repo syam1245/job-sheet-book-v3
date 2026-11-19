@@ -1,7 +1,10 @@
 package com.example.jobsheetbook.domain.models
 
+import androidx.compose.runtime.Immutable
+
 const val WALK_IN_NAME = "Walk-in"
 
+@Immutable
 data class Job(
     val jobId: Long,
     val customerPhone: String,
@@ -25,7 +28,8 @@ data class Job(
     val lastModified: Long,
     val isDeleted: Boolean,
     val displayJobId: String?,
-    val isArchived: Boolean
+    val isArchived: Boolean,
+    val lineItems: List<LineItem> = emptyList()
 ) {
     val displayId: String
         get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format("D-%05d", jobId)

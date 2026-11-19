@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -17,22 +18,35 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.res.stringResource
 import com.example.jobsheetbook.R
+import com.example.jobsheetbook.domain.catalog.CatalogItem
+import com.example.jobsheetbook.domain.catalog.CatalogVariant
+import com.example.jobsheetbook.domain.catalog.PriceType
+import com.example.jobsheetbook.domain.catalog.ServiceCatalog
+import com.example.jobsheetbook.domain.models.LineItem
+import com.example.jobsheetbook.domain.models.LineItemKind
 import com.example.jobsheetbook.util.PhoneNormalizer
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,23 +109,19 @@ fun EntryFormScreen(
     var selectedBrand by remember(itemType) { mutableStateOf<String?>(null) }
     var showCustomBrand by remember(itemType) { mutableStateOf(false) }
 
-    var selectedComplaints by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var customRemarks by remember { mutableStateOf("") }
-    var complaintsDropdownExpanded by remember { mutableStateOf(false) }
-    var problemSearchQuery by remember { mutableStateOf("") }
+    var showAddBottomSheet by remember { mutableStateOf(false) }
+    var showCustomItemDialog by remember { mutableStateOf(false) }
+    var variantPickerItem by remember { mutableStateOf<CatalogItem?>(null) }
+    var focusLineItemIndex by remember { mutableStateOf<Int?>(null) }
 
     val editingJobId = uiState.editingJobId
     val preselectedBrand = uiState.preselectedBrand
-    val preselectedComplaints = uiState.preselectedComplaints
-    val preselectedCustomRemarks = uiState.preselectedCustomRemarks
 
-    // When editing, restore the UI state for brands, complaints, and free-text remarks.
-    LaunchedEffect(editingJobId, preselectedBrand, preselectedComplaints, preselectedCustomRemarks) {
+    // When editing, restore the UI state for brands
+    LaunchedEffect(editingJobId, preselectedBrand) {
         if (isEditing) {
             selectedBrand = preselectedBrand
             showCustomBrand = preselectedBrand == "Others"
-            selectedComplaints = preselectedComplaints
-            customRemarks = preselectedCustomRemarks
         }
     }
 
@@ -598,7 +608,7 @@ fun EntryFormScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.animateContentSize()
                     ) {
-                        items(capturedImages) { uri ->
+                        items(capturedImages, key = { it.toString() }) { uri ->
                             Card(
                                 modifier = Modifier.size(100.dp),
                                 shape = RoundedCornerShape(12.dp),
@@ -634,123 +644,47 @@ fun EntryFormScreen(
                     "Carry Case" to "bag",
                     "USB Mouse" to "mouse"
                 )
+                val currentAccessories = uiState.accessories
                 accessoriesList.forEach { (label, key) ->
-                    PremiumAccessoryCheckbox(label, key, viewModel)
+                    val isChecked = currentAccessories[key] == true
+                    PremiumAccessoryCheckbox(
+                        label = label,
+                        checked = isChecked,
+                        onCheckedChange = { checked ->
+                            val newMap = currentAccessories.toMutableMap()
+                            newMap[key] = checked
+                            viewModel.onAccessoriesChange(newMap)
+                        }
+                    )
                 }
             }
 
             FormSectionCard(
                 icon = Icons.AutoMirrored.Outlined.Notes,
-                title = "Remarks"
+                title = stringResource(R.string.parts_and_services)
             ) {
                 val scope = rememberCoroutineScope()
                 val remarksBringIntoViewRequester = remember { BringIntoViewRequester() }
                 val pendingBringIntoViewRequester = remember { BringIntoViewRequester() }
 
-                Text("Common Issues", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(6.dp))
+                PartsAndServicesCard(
+                    lineItems = uiState.lineItems,
+                    serviceCharge = uiState.serviceCharge,
+                    itemTotal = uiState.itemTotal,
+                    onAddClick = { showAddBottomSheet = true },
+                    onUpdateItem = { index, item -> viewModel.updateLineItem(index, item) },
+                    onRemoveItem = { index -> viewModel.removeLineItem(index) },
+                    onServiceChargeChange = { viewModel.onServiceChargeChange(it) },
+                    focusLineItemIndex = focusLineItemIndex,
+                    onFocusConsumed = { focusLineItemIndex = null }
+                )
 
-                // Searchable multi-select dropdown
-                ExposedDropdownMenuBox(
-                    expanded = complaintsDropdownExpanded,
-                    onExpandedChange = { complaintsDropdownExpanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = problemSearchQuery,
-                        onValueChange = {
-                            problemSearchQuery = it
-                            complaintsDropdownExpanded = true
-                        },
-                        placeholder = { Text("Search or select issues…", style = MaterialTheme.typography.bodyMedium) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = complaintsDropdownExpanded)
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = premiumTextFieldColors(),
-                        modifier = Modifier
-                            .menuAnchor(MenuAnchorType.PrimaryEditable)
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = complaintsDropdownExpanded,
-                        onDismissRequest = {
-                            complaintsDropdownExpanded = false
-                            problemSearchQuery = ""
-                        }
-                    ) {
-                        val filtered = com.example.jobsheetbook.data.local.COMMON_COMPLAINTS
-                            .filter { it.contains(problemSearchQuery, ignoreCase = true) }
-                        if (filtered.isEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("No matching issues", style = MaterialTheme.typography.bodySmall) },
-                                onClick = {},
-                                enabled = false
-                            )
-                        } else {
-                            filtered.forEach { complaint ->
-                                val isChecked = selectedComplaints.contains(complaint)
-                                DropdownMenuItem(
-                                    text = { Text(complaint) },
-                                    onClick = {
-                                        val newSet = if (isChecked) selectedComplaints - complaint else selectedComplaints + complaint
-                                        selectedComplaints = newSet
-                                        viewModel.onRemarksChange(combineRemarks(newSet, customRemarks))
-                                        // do NOT dismiss — allow multi-pick
-                                    },
-                                    leadingIcon = {
-                                        Checkbox(
-                                            checked = isChecked,
-                                            onCheckedChange = null // handled by row click
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Selected complaints shown as removable chips
-                if (selectedComplaints.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        selectedComplaints.forEach { complaint ->
-                            InputChip(
-                                selected = true,
-                                onClick = {},
-                                label = { Text(complaint, style = MaterialTheme.typography.labelMedium) },
-                                trailingIcon = {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Remove $complaint",
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable {
-                                                val newSet = selectedComplaints - complaint
-                                                selectedComplaints = newSet
-                                                viewModel.onRemarksChange(combineRemarks(newSet, customRemarks))
-                                            }
-                                    )
-                                },
-                                shape = RoundedCornerShape(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
 
                 OutlinedTextField(
-                    value = customRemarks,
-                    onValueChange = { 
-                        customRemarks = it
-                        viewModel.onRemarksChange(combineRemarks(selectedComplaints, it))
-                    },
-                    label = { Text("Additional details") },
+                    value = remarks,
+                    onValueChange = { viewModel.onRemarksChange(it) },
+                    label = { Text(stringResource(R.string.label_additional_details)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .bringIntoViewRequester(remarksBringIntoViewRequester)
@@ -766,13 +700,13 @@ fun EntryFormScreen(
                     ),
                     colors = premiumTextFieldColors()
                 )
-                
+
                 Spacer(Modifier.height(12.dp))
-                
+
                 OutlinedTextField(
                     value = pendingReason,
                     onValueChange = { viewModel.onPendingReasonChange(it) },
-                    label = { Text("Pending Reason (if applicable)") },
+                    label = { Text(stringResource(R.string.label_pending_reason)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .bringIntoViewRequester(pendingBringIntoViewRequester)
@@ -788,31 +722,163 @@ fun EntryFormScreen(
                     ),
                     colors = premiumTextFieldColors()
                 )
-                
+
                 Spacer(Modifier.height(16.dp))
-                
-                PremiumTextField(
-                    value = if (estimatedCost > 0) estimatedCost.toString() else "",
-                    onValueChange = { viewModel.onEstimatedCostChange(it) },
-                    label = "Estimated Cost (₹)",
-                    keyboardType = KeyboardType.Number
-                )
-                
-                val hasTrackerRow = uiState.hasTrackerRow
-                PremiumTextField(
-                    value = if (finalCost > 0) finalCost.toString() else "",
-                    onValueChange = { viewModel.onFinalCostChange(it) },
-                    label = "Final Cost (₹)",
-                    readOnly = hasTrackerRow,
-                    supportingText = if (hasTrackerRow) {
-                        { Text(stringResource(R.string.final_cost_set_in_tracker)) }
-                    } else null,
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Done
-                )
+
+                Column(Modifier.fillMaxWidth()) {
+                    PremiumTextField(
+                        value = if (estimatedCost > 0) estimatedCost.toString() else "",
+                        onValueChange = { viewModel.onEstimatedCostChange(it) },
+                        label = stringResource(R.string.label_estimated_cost),
+                        keyboardType = KeyboardType.Number
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!uiState.estimateEdited) {
+                            Text(
+                                text = stringResource(R.string.helper_cost_follows_items),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.helper_cost_differs_from_items),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { viewModel.resetEstimatedCostToTotal() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text(stringResource(R.string.action_reset_to_total), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Column(Modifier.fillMaxWidth()) {
+                    val isReadOnly = uiState.isFinalCostReadOnly
+                    PremiumTextField(
+                        value = if (finalCost > 0) finalCost.toString() else "",
+                        onValueChange = { viewModel.onFinalCostChange(it) },
+                        label = stringResource(R.string.label_final_cost),
+                        readOnly = isReadOnly,
+                        supportingText = if (uiState.hasTrackerRow) {
+                            { Text(stringResource(R.string.final_cost_set_in_tracker)) }
+                        } else null,
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    )
+                    if (!uiState.hasTrackerRow) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!uiState.finalCostEdited && !isReadOnly) {
+                                Text(
+                                    text = stringResource(R.string.helper_cost_follows_items),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else if (uiState.finalCostEdited && !isReadOnly) {
+                                Text(
+                                    text = stringResource(R.string.helper_cost_differs_from_items),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { viewModel.resetFinalCostToTotal() },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Text(stringResource(R.string.action_reset_to_total), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        if (showAddBottomSheet) {
+            ServiceCatalogBottomSheet(
+                itemType = itemType,
+                onDismiss = { showAddBottomSheet = false },
+                onSelectItem = { item ->
+                    if (item.variants.isNotEmpty()) {
+                        variantPickerItem = item
+                    } else {
+                        val lineItem = LineItem(
+                            catalogId = item.id,
+                            name = item.name,
+                            variant = null,
+                            kind = item.kind,
+                            quantity = 1,
+                            unitPrice = item.defaultPrice ?: 0
+                        )
+                        viewModel.addLineItem(lineItem)
+                        if (item.priceType == PriceType.ASK) {
+                            focusLineItemIndex = uiState.lineItems.size
+                        }
+                        showAddBottomSheet = false
+                    }
+                },
+                onCustomItemClick = {
+                    showCustomItemDialog = true
+                }
+            )
+        }
+
+        variantPickerItem?.let { item ->
+            VariantPickerDialog(
+                item = item,
+                onDismiss = { variantPickerItem = null },
+                onSelectVariant = { variant ->
+                    val lineItem = LineItem(
+                        catalogId = item.id,
+                        name = item.name,
+                        variant = variant.name,
+                        kind = item.kind,
+                        quantity = 1,
+                        unitPrice = variant.price ?: 0
+                    )
+                    viewModel.addLineItem(lineItem)
+                    if (variant.price == null) {
+                        focusLineItemIndex = uiState.lineItems.size
+                    }
+                    variantPickerItem = null
+                    showAddBottomSheet = false
+                }
+            )
+        }
+
+        if (showCustomItemDialog) {
+            CustomItemDialog(
+                onDismiss = { showCustomItemDialog = false },
+                onAdd = { name, kind, price ->
+                    val lineItem = LineItem(
+                        catalogId = null,
+                        name = name,
+                        variant = null,
+                        kind = kind,
+                        quantity = 1,
+                        unitPrice = price
+                    )
+                    viewModel.addLineItem(lineItem)
+                    if (price == 0) {
+                        focusLineItemIndex = uiState.lineItems.size
+                    }
+                    showCustomItemDialog = false
+                    showAddBottomSheet = false
+                }
+            )
         }
     }
 }
@@ -904,10 +970,11 @@ private fun premiumTextFieldColors(focusedColor: Color = MaterialTheme.colorSche
 )
 
 @Composable
-private fun PremiumAccessoryCheckbox(label: String, key: String, viewModel: JobViewModel) {
-    val uiState by viewModel.jobFormUiState.collectAsStateWithLifecycle()
-    val isChecked = uiState.accessories[key] == true
-
+private fun PremiumAccessoryCheckbox(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -916,12 +983,8 @@ private fun PremiumAccessoryCheckbox(label: String, key: String, viewModel: JobV
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(
-            checked = isChecked,
-            onCheckedChange = { checked ->
-                val newMap = uiState.accessories.toMutableMap()
-                newMap[key] = checked
-                viewModel.onAccessoriesChange(newMap)
-            },
+            checked = checked,
+            onCheckedChange = onCheckedChange,
             colors = CheckboxDefaults.colors(
                 checkedColor = MaterialTheme.colorScheme.primary,
                 uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
@@ -931,22 +994,503 @@ private fun PremiumAccessoryCheckbox(label: String, key: String, viewModel: JobV
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (isChecked) {
+            color = if (checked) {
                 MaterialTheme.colorScheme.onSurface
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
-            fontWeight = if (isChecked) FontWeight.Medium else FontWeight.Normal
+            fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal
         )
     }
 }
 
-private fun combineRemarks(chips: Set<String>, freeText: String): String {
-    val chipPart = chips.joinToString(", ")
-    return when {
-        chipPart.isNotBlank() && freeText.isNotBlank() -> "$chipPart | $freeText"
-        chipPart.isNotBlank() -> chipPart
-        freeText.isNotBlank() -> freeText
-        else -> ""
+@Composable
+private fun PartsAndServicesCard(
+    lineItems: List<LineItem>,
+    serviceCharge: Int,
+    itemTotal: Int,
+    onAddClick: () -> Unit,
+    onUpdateItem: (Int, LineItem) -> Unit,
+    onRemoveItem: (Int) -> Unit,
+    onServiceChargeChange: (Int) -> Unit,
+    focusLineItemIndex: Int?,
+    onFocusConsumed: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Outlined.Build,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.parts_and_services),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = onAddClick,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.action_add_item), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            if (lineItems.isNotEmpty()) {
+                lineItems.forEachIndexed { index, item ->
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            val displayName = if (!item.variant.isNullOrBlank()) {
+                                "${item.name} (${item.variant})"
+                            } else {
+                                item.name
+                            }
+                            Text(
+                                displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (item.catalogId == null) {
+                                Text(
+                                    stringResource(R.string.action_custom_item),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+
+                        val catalogItem = remember(item.catalogId) {
+                            ServiceCatalog.getAllCatalogItems().firstOrNull { it.id == item.catalogId }
+                        }
+                        val allowQty = item.catalogId == null || (catalogItem?.allowQuantity == true)
+                        if (allowQty) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        if (item.quantity > 1) {
+                                            onUpdateItem(index, item.copy(quantity = item.quantity - 1))
+                                        }
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Remove,
+                                        contentDescription = stringResource(R.string.desc_decrease_qty),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    "${item.quantity}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (item.quantity < 99) {
+                                            onUpdateItem(index, item.copy(quantity = item.quantity + 1))
+                                        }
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = stringResource(R.string.desc_increase_qty),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        val focusRequester = remember { FocusRequester() }
+                        if (focusLineItemIndex == index) {
+                            LaunchedEffect(focusRequester) {
+                                focusRequester.requestFocus()
+                                onFocusConsumed()
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = if (item.unitPrice > 0) item.unitPrice.toString() else "",
+                            onValueChange = { str ->
+                                val newPrice = str.filter { it.isDigit() }.toIntOrNull() ?: 0
+                                onUpdateItem(index, item.copy(unitPrice = newPrice))
+                            },
+                            placeholder = { Text(stringResource(R.string.hint_price_not_set), style = MaterialTheme.typography.labelSmall) },
+                            supportingText = if (item.unitPrice == 0) {
+                                { Text(stringResource(R.string.hint_price_not_set), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                            } else null,
+                            prefix = { Text("₹") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                            colors = premiumTextFieldColors(),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .width(115.dp)
+                                .focusRequester(focusRequester)
+                        )
+
+                        IconButton(
+                            onClick = { onRemoveItem(index) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = stringResource(R.string.desc_remove_item, item.name),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                val hasChipLevelSuggestion = remember(lineItems) {
+                    lineItems.any { li ->
+                        ServiceCatalog.getAllCatalogItems().any { it.id == li.catalogId && it.suggestsChipLevel }
+                    }
+                }
+                if (hasChipLevelSuggestion) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                stringResource(R.string.hint_suggests_chip_level),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.label_service_charge),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = if (serviceCharge > 0) serviceCharge.toString() else "",
+                        onValueChange = { str ->
+                            val newCharge = str.filter { it.isDigit() }.toIntOrNull() ?: 0
+                            onServiceChargeChange(newCharge)
+                        },
+                        placeholder = { Text("0") },
+                        prefix = { Text("₹") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        colors = premiumTextFieldColors(),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.width(115.dp)
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.label_total),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "₹$itemTotal",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ServiceCatalogBottomSheet(
+    itemType: String,
+    onDismiss: () -> Unit,
+    onSelectItem: (CatalogItem) -> Unit,
+    onCustomItemClick: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val catalog = remember(itemType) { ServiceCatalog.getCatalogFor(itemType) }
+    val filteredCategories = remember(catalog, searchQuery) {
+        val filtered = if (searchQuery.isBlank()) {
+            catalog
+        } else {
+            catalog.filter { it.name.contains(searchQuery, ignoreCase = true) || it.category.contains(searchQuery, ignoreCase = true) }
+        }
+        filtered.groupBy { it.category }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(R.string.title_add_part_or_service),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_cancel))
+                }
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(stringResource(R.string.placeholder_search_catalog)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    { IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Clear, contentDescription = null) } }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = premiumTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+            ) {
+                filteredCategories.forEach { (category, items) ->
+                    item(key = "header_$category") {
+                        Text(
+                            text = category,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                        )
+                    }
+                    items(items, key = { it.id }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSelectItem(item) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                val kindLabel = when (item.kind) {
+                                    LineItemKind.SPARE -> stringResource(R.string.kind_spare)
+                                    LineItemKind.SERVICE -> stringResource(R.string.kind_service)
+                                    LineItemKind.UPGRADE -> stringResource(R.string.kind_upgrade)
+                                    LineItemKind.SERVICE_CHARGE -> stringResource(R.string.label_service_charge)
+                                }
+                                Text(kindLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                            val priceLabel = when (item.priceType) {
+                                PriceType.FIXED -> "₹${item.defaultPrice}"
+                                PriceType.FROM -> stringResource(R.string.label_price_from, item.defaultPrice ?: 0)
+                                PriceType.ASK -> stringResource(R.string.label_price_ask)
+                            }
+                            Text(
+                                priceLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onCustomItemClick,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.action_custom_item))
+            }
+        }
+    }
+}
+
+@Composable
+private fun VariantPickerDialog(
+    item: CatalogItem,
+    onDismiss: () -> Unit,
+    onSelectVariant: (CatalogVariant) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.title_select_variant, item.name)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item.variants.forEach { variant ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectVariant(variant) }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(variant.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        val priceText = if (variant.price != null) "₹${variant.price}" else stringResource(R.string.label_price_ask)
+                        Text(priceText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun CustomItemDialog(
+    onDismiss: () -> Unit,
+    onAdd: (name: String, kind: LineItemKind, price: Int) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var selectedKind by remember { mutableStateOf(LineItemKind.SPARE) }
+    var priceText by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.title_custom_item)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.label_item_name)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = premiumTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(stringResource(R.string.label_kind), style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        LineItemKind.SPARE to stringResource(R.string.kind_spare),
+                        LineItemKind.SERVICE to stringResource(R.string.kind_service),
+                        LineItemKind.UPGRADE to stringResource(R.string.kind_upgrade)
+                    ).forEach { (kind, label) ->
+                        FilterChip(
+                            selected = selectedKind == kind,
+                            onClick = { selectedKind = kind },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { priceText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text(stringResource(R.string.label_item_price)) },
+                    prefix = { Text("₹") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = premiumTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        val parsed = priceText.toIntOrNull() ?: 0
+                        onAdd(name.trim(), selectedKind, parsed)
+                    }
+                },
+                enabled = name.isNotBlank()
+            ) {
+                Text(stringResource(R.string.action_add_item))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
 }

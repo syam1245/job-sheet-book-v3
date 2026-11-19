@@ -335,9 +335,9 @@ private fun StatusDashboardRow(
         // For "Total" card
         Surface(
             modifier = Modifier
-                .width(80.dp)
+                .width(88.dp)
                 .fillMaxHeight()
-                .heightIn(min = 68.dp)
+                .heightIn(min = 72.dp)
                 .clickable { 
                     onStatusSelected(null)  // null = show all jobs
                 },
@@ -352,14 +352,14 @@ private fun StatusDashboardRow(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "TOTAL",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.4.sp
                     ),
@@ -384,9 +384,9 @@ private fun StatusDashboardRow(
         val isReceivedSelected = selectedStatusFilter == "Received"
         Surface(
             modifier = Modifier
-                .width(80.dp)
+                .width(88.dp)
                 .fillMaxHeight()
-                .heightIn(min = 68.dp)
+                .heightIn(min = 72.dp)
                 .clickable { 
                     onStatusSelected("Received") 
                 },
@@ -401,14 +401,14 @@ private fun StatusDashboardRow(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "RECEIVED",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.4.sp
                     ),
@@ -433,9 +433,9 @@ private fun StatusDashboardRow(
         val isInProgressSelected = selectedStatusFilter == "Work in-progress" || selectedStatusFilter == "In Progress"
         Surface(
             modifier = Modifier
-                .width(80.dp)
+                .width(88.dp)
                 .fillMaxHeight()
-                .heightIn(min = 68.dp)
+                .heightIn(min = 72.dp)
                 .clickable { 
                     onStatusSelected("Work in-progress") 
                 },
@@ -450,14 +450,14 @@ private fun StatusDashboardRow(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "IN PROGRESS",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.4.sp
                     ),
@@ -481,9 +481,9 @@ private fun StatusDashboardRow(
         // For "Ready" card
         Surface(
             modifier = Modifier
-                .width(80.dp)
+                .width(88.dp)
                 .fillMaxHeight()
-                .heightIn(min = 68.dp)
+                .heightIn(min = 72.dp)
                 .clickable { 
                     onStatusSelected("Ready") 
                 },
@@ -498,14 +498,14 @@ private fun StatusDashboardRow(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "READY",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.4.sp
                     ),
@@ -529,9 +529,9 @@ private fun StatusDashboardRow(
         // For "Chip-Level" card
         Surface(
             modifier = Modifier
-                .width(80.dp)
+                .width(88.dp)
                 .fillMaxHeight()
-                .heightIn(min = 68.dp)
+                .heightIn(min = 72.dp)
                 .clickable { 
                     onStatusSelected("Chip-Level") 
                 },
@@ -546,14 +546,14 @@ private fun StatusDashboardRow(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "CHIP-LEVEL",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.4.sp
                     ),

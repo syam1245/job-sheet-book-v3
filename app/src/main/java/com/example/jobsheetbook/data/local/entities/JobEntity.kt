@@ -4,13 +4,18 @@ import androidx.annotation.Keep
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.example.jobsheetbook.domain.models.LineItem
+import com.example.jobsheetbook.domain.models.LineItemKind
 import com.google.gson.annotations.SerializedName
 
 @Keep
 @Entity(
     tableName = "jobs",
     indices = [
-        Index(value = ["customerPhone"])
+        Index(value = ["customerPhone"]),
+        Index(value = ["isDeleted", "isArchived", "status", "createdAt"]),
+        Index(value = ["isDeleted", "dueDate"]),
+        Index(value = ["lastModified"])
     ]
 )
 data class JobEntity(
@@ -75,7 +80,11 @@ data class JobEntity(
     
     // Archive
     @SerializedName("isArchived")
-    val isArchived: Boolean = false
+    val isArchived: Boolean = false,
+
+    @androidx.room.ColumnInfo(defaultValue = "[]")
+    @SerializedName("lineItems")
+    val lineItems: List<LineItem> = emptyList()
 ) {
     val displayId: String
         get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format("D-%05d", jobId)
@@ -104,7 +113,17 @@ data class JobEntity(
             "lastModified" to lastModified,
             "isDeleted" to isDeleted,
             "displayJobId" to displayJobId,
-            "isArchived" to isArchived
+            "isArchived" to isArchived,
+            "lineItems" to lineItems.map { item ->
+                mapOf(
+                    "catalogId" to item.catalogId,
+                    "name" to item.name,
+                    "variant" to item.variant,
+                    "kind" to item.kind.name,
+                    "quantity" to item.quantity,
+                    "unitPrice" to item.unitPrice
+                )
+            }
         )
     }
 
@@ -133,8 +152,43 @@ data class JobEntity(
                 lastModified = (map["lastModified"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 isDeleted = (map["isDeleted"] as? Boolean) ?: false,
                 displayJobId = map["displayJobId"] as? String,
-                isArchived = (map["isArchived"] as? Boolean) ?: false
+                isArchived = (map["isArchived"] as? Boolean) ?: false,
+                lineItems = parseLineItems(map["lineItems"])
             )
+        }
+
+        private fun parseLineItems(raw: Any?): List<LineItem> {
+            val list = raw as? List<*> ?: return emptyList()
+            val result = mutableListOf<LineItem>()
+            for (elem in list) {
+                val itemMap = elem as? Map<*, *> ?: continue
+                try {
+                    val name = itemMap["name"] as? String ?: continue
+                    val catalogId = itemMap["catalogId"] as? String
+                    val variant = itemMap["variant"] as? String
+                    val kindStr = itemMap["kind"] as? String ?: continue
+                    val kind = try {
+                        LineItemKind.valueOf(kindStr)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    val quantity = (itemMap["quantity"] as? Number)?.toInt()?.coerceIn(1, 99) ?: 1
+                    val unitPrice = (itemMap["unitPrice"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+                    result.add(
+                        LineItem(
+                            catalogId = catalogId,
+                            name = name,
+                            variant = variant,
+                            kind = kind,
+                            quantity = quantity,
+                            unitPrice = unitPrice
+                        )
+                    )
+                } catch (_: Exception) {
+                    // Safe parsing: never throw on malformed element
+                }
+            }
+            return result
         }
     }
 }

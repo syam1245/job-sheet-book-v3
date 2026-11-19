@@ -58,46 +58,50 @@ class FirestoreSyncManager @Inject constructor(
 
             Log.d(TAG, "CatchUp: remoteJobsFetched=${remoteJobs.documents.size}")
 
-            var jobsInserted = 0
+            val localJobsMap = jobDao.getAllJobsList().associateBy { it.jobId }
+            val jobsToInsert = mutableListOf<JobEntity>()
             for (doc in remoteJobs.documents) {
-                val data = doc.data ?: error("Missing job data in ${doc.id}")
+                val data = doc.data ?: continue
                 try {
                     val remoteJob = JobEntity.fromMap(data)
-                    val localJob = jobDao.getJobByIdIncludingDeleted(remoteJob.jobId)
+                    val localJob = localJobsMap[remoteJob.jobId]
                     if (localJob == null || remoteJob.lastModified > localJob.lastModified) {
-                        jobDao.insertJob(remoteJob)
-                        jobsInserted++
+                        jobsToInsert.add(remoteJob)
                     }
-                } catch (e: Exception) { Log.e(TAG, "Job Sync Error", e); throw e }
+                } catch (e: Exception) { Log.e(TAG, "Job Sync Parse Error: ${doc.id}", e) }
             }
-            Log.d(TAG, "CatchUp: jobsInserted=$jobsInserted")
-
-
+            if (jobsToInsert.isNotEmpty()) {
+                jobDao.insertJobs(jobsToInsert)
+            }
+            Log.d(TAG, "CatchUp: jobsInserted=${jobsToInsert.size}")
 
             // ── Customers ────────────────────────────────────────────────────
-            // Full scan avoids gaps caused by using a maximum row timestamp as a cursor.
             val remoteCustomers = firestore.collection("customers").get().await()
 
             Log.d(TAG, "CatchUp: remoteCustomersFetched=${remoteCustomers.documents.size}")
 
+            val localCustomersMap = customerDao.getAllCustomersList().associateBy { it.phoneNumber }
+            val customersToInsert = mutableListOf<CustomerEntity>()
             for (doc in remoteCustomers.documents) {
-                val data = doc.data ?: error("Missing customer data in ${doc.id}")
+                val data = doc.data ?: continue
                 try {
                     val remoteCustomer = CustomerEntity.fromMap(data)
-                    val localCustomer = customerDao.getCustomerByPhone(remoteCustomer.phoneNumber)
+                    val localCustomer = localCustomersMap[remoteCustomer.phoneNumber]
                     if (localCustomer == null || remoteCustomer.lastModified > localCustomer.lastModified) {
-                        customerDao.insertCustomer(remoteCustomer)
+                        customersToInsert.add(remoteCustomer)
                     }
-                } catch (e: Exception) { Log.e(TAG, "Customer Sync Error", e); throw e }
+                } catch (e: Exception) { Log.e(TAG, "Customer Sync Parse Error: ${doc.id}", e) }
+            }
+            if (customersToInsert.isNotEmpty()) {
+                customerDao.insertCustomers(customersToInsert)
             }
 
             // ── ChipLevel ────────────────────────────────────────────────────
-            // Full scan avoids missing older cloud records when local clocks or rows differ.
             val remoteChipLevel = firestore.collection("chiplevel_tracker").get().await()
             val localChipLevel = chipLevelRepo.getAllRecords().associateBy { it.jobId }
 
             for (doc in remoteChipLevel.documents) {
-                val data = doc.data ?: error("Missing chip-level data in ${doc.id}")
+                val data = doc.data ?: continue
                 try {
                     val remoteInfo = ChipLevelInfo.fromMap(data)
                     val localInfo = localChipLevel[remoteInfo.jobId]
@@ -108,30 +112,31 @@ class FirestoreSyncManager @Inject constructor(
                             chipLevelRepo.saveChipLevelInfo(remoteInfo, preserveLastModified = true)
                         }
                     }
-                } catch (e: Exception) { Log.e(TAG, "ChipLevel Sync Error", e); throw e }
+                } catch (e: Exception) { Log.e(TAG, "ChipLevel Sync Error: ${doc.id}", e) }
             }
 
             // ── Job Events ───────────────────────────────────────────────────
-            // Events are stored as customers/{phone}/job_events/{eventId} subcollections.
-            // A collection group query fetches all events across customers without needing
-            // phone numbers. Full scan avoids gaps from a local maximum timestamp cursor.
             try {
-                val remoteEvents = firestore.collectionGroup("job_events")
-                    .get().await()
+                val remoteEvents = firestore.collectionGroup("job_events").get().await()
+                val localEventsMap = jobEventDao.getAllEventsList().associateBy { it.eventId }
+                val eventsToInsert = mutableListOf<JobEventEntity>()
 
                 for (doc in remoteEvents.documents) {
-                    val data = doc.data ?: error("Missing event data in ${doc.id}")
+                    val data = doc.data ?: continue
                     try {
                         val remoteEvent = JobEventEntity.fromMap(data)
-                        val localEvent = jobEventDao.getEventById(remoteEvent.eventId)
+                        val localEvent = localEventsMap[remoteEvent.eventId]
                         if (localEvent == null || remoteEvent.lastModified > localEvent.lastModified) {
-                            jobEventDao.insertEvent(remoteEvent)
+                            eventsToInsert.add(remoteEvent)
                         }
-                    } catch (e: Exception) { Log.e(TAG, "Event Sync Error", e); throw e }
+                    } catch (e: Exception) { Log.e(TAG, "Event Sync Error: ${doc.id}", e) }
+                }
+                if (eventsToInsert.isNotEmpty()) {
+                    jobEventDao.insertEvents(eventsToInsert)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Event catch-up skipped (index may not be ready)", e)
-                throw e
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Event catch-up skipped (index may not be ready or offline)", e)
             }
 
             // Update lastSyncTime so the Dashboard "Last synced" indicator reflects
@@ -164,31 +169,35 @@ class FirestoreSyncManager @Inject constructor(
             Log.d(TAG, "ManualSync: Starting full bidirectional sync")
 
             // 1. Sync Jobs
-            // Compare the full remote set with all local rows so failed prior uploads and
-            // edits older than any saved timestamp are retried.
             val remoteJobsSnapshots = firestore.collection("jobs").get().await()
             val remoteJobsMap = mutableMapOf<Long, JobEntity>()
             for (doc in remoteJobsSnapshots.documents) {
-                val data = doc.data ?: error("Missing job data in ${doc.id}")
+                val data = doc.data ?: continue
                 try {
                     val remoteJob = JobEntity.fromMap(data)
                     remoteJobsMap[remoteJob.jobId] = remoteJob
                 } catch (e: Exception) {
                     Log.e(TAG, "Error parsing remote job: ${doc.id}", e)
-                    throw e
                 }
             }
 
             val localJobsList = jobDao.getAllJobsList()
+            val localJobsMap = localJobsList.associateBy { it.jobId }
+            val jobsToInsert = mutableListOf<JobEntity>()
+
             for ((jobId, remoteJob) in remoteJobsMap) {
-                val localJob = jobDao.getJobByIdIncludingDeleted(jobId)
+                val localJob = localJobsMap[jobId]
                 if (localJob == null || remoteJob.lastModified > localJob.lastModified) {
-                    jobDao.insertJob(remoteJob)
+                    jobsToInsert.add(remoteJob)
                     jobsUpdatedLocally++
                 } else if (localJob.lastModified > remoteJob.lastModified) {
                     uploadJob(localJob)
                     jobsUploadedToCloud++
                 }
+            }
+
+            if (jobsToInsert.isNotEmpty()) {
+                jobDao.insertJobs(jobsToInsert)
             }
 
             for (localJob in localJobsList) {
@@ -202,26 +211,32 @@ class FirestoreSyncManager @Inject constructor(
             val remoteCustomersSnapshots = firestore.collection("customers").get().await()
             val remoteCustomersMap = mutableMapOf<String, CustomerEntity>()
             for (doc in remoteCustomersSnapshots.documents) {
-                val data = doc.data ?: error("Missing customer data in ${doc.id}")
+                val data = doc.data ?: continue
                 try {
                     val remoteCustomer = CustomerEntity.fromMap(data)
                     remoteCustomersMap[remoteCustomer.phoneNumber] = remoteCustomer
                 } catch (e: Exception) {
                     Log.e(TAG, "Error parsing remote customer: ${doc.id}", e)
-                    throw e
                 }
             }
 
             val localCustomersList = customerDao.getAllCustomersList()
+            val localCustomersMap = localCustomersList.associateBy { it.phoneNumber }
+            val customersToInsert = mutableListOf<CustomerEntity>()
+
             for ((phone, remoteCustomer) in remoteCustomersMap) {
-                val localCustomer = customerDao.getCustomerByPhone(phone)
+                val localCustomer = localCustomersMap[phone]
                 if (localCustomer == null || remoteCustomer.lastModified > localCustomer.lastModified) {
-                    customerDao.insertCustomer(remoteCustomer)
+                    customersToInsert.add(remoteCustomer)
                     customersSynced++
                 } else if (localCustomer.lastModified > remoteCustomer.lastModified) {
                     uploadCustomer(localCustomer)
                     customersSynced++
                 }
+            }
+
+            if (customersToInsert.isNotEmpty()) {
+                customerDao.insertCustomers(customersToInsert)
             }
 
             for (localCustomer in localCustomersList) {
@@ -237,7 +252,7 @@ class FirestoreSyncManager @Inject constructor(
                 val remoteChipMap = mutableMapOf<Long, ChipLevelInfo>()
                 val localChipMap = chipLevelRepo.getAllRecords().associateBy { it.jobId }
                 for (doc in remoteChipSnapshots.documents) {
-                    val data = doc.data ?: error("Missing chip-level data in ${doc.id}")
+                    val data = doc.data ?: continue
                     try {
                         val remoteInfo = ChipLevelInfo.fromMap(data)
                         remoteChipMap[remoteInfo.jobId] = remoteInfo
@@ -252,7 +267,6 @@ class FirestoreSyncManager @Inject constructor(
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error parsing remote chip-level info: ${doc.id}", e)
-                        throw e
                     }
                 }
 
@@ -265,34 +279,37 @@ class FirestoreSyncManager @Inject constructor(
                     }
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.w(TAG, "Chip-level sync warning", e)
-                throw e
             }
 
             // 4. Sync Job Events (pull from Firestore)
-            // Events are uploaded fire-and-forget via uploadEvent(); here we pull any events
-            // that were created on another device but not yet present locally.
             try {
                 val remoteEventsSnap = firestore.collectionGroup("job_events").get().await()
-
+                val localEventsList = jobEventDao.getAllEventsList()
+                val localEventsMap = localEventsList.associateBy { it.eventId }
                 val remoteEventsMap = mutableMapOf<String, JobEventEntity>()
+                val eventsToInsert = mutableListOf<JobEventEntity>()
                 var eventsSynced = 0
+
                 for (doc in remoteEventsSnap.documents) {
-                    val data = doc.data ?: error("Missing event data in ${doc.id}")
+                    val data = doc.data ?: continue
                     try {
                         val remoteEvent = JobEventEntity.fromMap(data)
                         remoteEventsMap[remoteEvent.eventId] = remoteEvent
-                        val localEvent = jobEventDao.getEventById(remoteEvent.eventId)
+                        val localEvent = localEventsMap[remoteEvent.eventId]
                         if (localEvent == null || remoteEvent.lastModified > localEvent.lastModified) {
-                            jobEventDao.insertEvent(remoteEvent)
+                            eventsToInsert.add(remoteEvent)
                             eventsSynced++
                         }
-                    } catch (e: Exception) { Log.e(TAG, "Event Sync Error", e); throw e }
+                    } catch (e: Exception) { Log.e(TAG, "Event Sync Error", e) }
                 }
 
-                // Retry local events whose previous Firestore write failed. Full scans
-                // on every run also pick up edits made while this sync is in progress.
-                for (localEvent in jobEventDao.getAllEventsList()) {
+                if (eventsToInsert.isNotEmpty()) {
+                    jobEventDao.insertEvents(eventsToInsert)
+                }
+
+                for (localEvent in localEventsList) {
                     val remoteEvent = remoteEventsMap[localEvent.eventId]
                     if (remoteEvent == null || localEvent.lastModified > remoteEvent.lastModified) {
                         uploadEvent(localEvent)
@@ -300,8 +317,8 @@ class FirestoreSyncManager @Inject constructor(
                 }
                 Log.d(TAG, "FullSync: eventsSynced=$eventsSynced")
             } catch (e: Exception) {
-                Log.w(TAG, "Event full-sync skipped (index may not be ready)", e)
-                throw e
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Event full-sync skipped (index may not be ready or network offline)", e)
             }
 
             val syncCompletedAt = System.currentTimeMillis()
@@ -388,6 +405,38 @@ class FirestoreSyncManager @Inject constructor(
                 ).await()
         } catch (e: Exception) {
             Log.e(TAG, "Delete ChipLevel Fail", e)
+            throw e
+        }
+    }
+
+    suspend fun deleteJobPermanentlyFromCloud(jobId: Long) {
+        try {
+            // Events live in customer subcollections, so deleting the job document does
+            // not remove them. Try to remove the history, but do not let collection-group
+            // query permissions/index availability block deletion of the job itself.
+            try {
+                val remoteEvents = firestore.collectionGroup("job_events")
+                    .whereEqualTo("jobId", jobId)
+                    .get()
+                    .await()
+
+                remoteEvents.documents.chunked(500).forEach { chunk ->
+                    val batch = firestore.batch()
+                    chunk.forEach { document -> batch.delete(document.reference) }
+                    batch.commit().await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Event cleanup skipped for permanently deleted job $jobId", e)
+            }
+
+            val batch = firestore.batch()
+            batch.delete(firestore.collection("jobs").document(jobId.toString()))
+            batch.delete(firestore.collection("chiplevel_tracker").document(jobId.toString()))
+            batch.commit().await()
+        } catch (e: Exception) {
+            Log.e(TAG, "Delete Job Permanently Fail", e)
             throw e
         }
     }

@@ -44,4 +44,44 @@
     <string name="techmech_msg_walk_in">Walk-in</string>
     <string name="final_cost_set_in_tracker">Set in the TechMech tracker</string>
     <string name="no_app_to_open_link">No app found to open this link</string>
+
+    <!-- Parts and Services -->
+    <string name="parts_and_services">Parts and services</string>
+    <string name="action_add_item">Add</string>
+    <string name="title_add_part_or_service">Add part or service</string>
+    <string name="placeholder_search_catalog">Search parts and services…</string>
+    <string name="action_custom_item">Custom item</string>
+    <string name="title_custom_item">Add Custom Item</string>
+    <string name="label_item_name">Item name</string>
+    <string name="label_item_price">Price (₹)</string>
+    <string name="label_kind">Type</string>
+    <string name="kind_spare">Spare</string>
+    <string name="kind_service">Service</string>
+    <string name="kind_upgrade">Upgrade</string>
+    <string name="title_select_variant">Select variant for %1$s</string>
+    <string name="label_service_charge">Service charge</string>
+    <string name="label_total">Total</string>
+    <string name="hint_price_not_set">Price not set</string>
+    <string name="label_price_from">from ₹%1$d</string>
+    <string name="label_price_ask">Ask</string>
+    <string name="hint_suggests_chip_level">Chip-level work: set the status to Chip-Level after saving.</string>
+    <string name="helper_cost_follows_items">Follows the items</string>
+    <string name="helper_cost_differs_from_items">Differs from items</string>
+    <string name="action_reset_to_total">Reset to total</string>
+    <string name="desc_remove_item">Remove %1$s</string>
+    <string name="desc_decrease_qty">Decrease quantity</string>
+    <string name="desc_increase_qty">Increase quantity</string>
+    <string name="title_services_and_spares">Services and spares</string>
+    <string name="label_additional_details">Additional details</string>
+    <string name="label_pending_reason">Pending Reason (if applicable)</string>
+    <string name="label_estimated_cost">Estimated Cost (₹)</string>
+    <string name="label_final_cost">Final Cost (₹)</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="trash_bin_subtitle">Deleted jobs stay here until restored or permanently deleted.</string>
+    <string name="action_restore_job">Restore Job</string>
+    <string name="action_delete_permanently">Delete Permanently</string>
+    <string name="dialog_title_permanent_delete">Permanently Delete Job?</string>
+    <string name="dialog_msg_permanent_delete">This will permanently delete %1$s and all of its history. This action cannot be undone.</string>
+    <string name="msg_job_permanently_deleted">%1$s permanently deleted</string>
+    <string name="msg_job_delete_failed">This job could not be deleted</string>
 </resources>

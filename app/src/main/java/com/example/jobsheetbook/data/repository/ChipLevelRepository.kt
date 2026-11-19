@@ -96,7 +96,8 @@ class ChipLevelRepository @Inject constructor(
                     val info = gson.fromJson(value, ChipLevelInfo::class.java)
                     // Skip tombstone records (soft-deleted); they only exist for Firestore sync
                     if (info != null && !info.isDeleted) {
-                        map[key.toLong()] = info
+                        val id = key.toLongOrNull() ?: return@forEach
+                        map[id] = info
                     }
                 } catch (e: Exception) {
                     // Ignore malformed JSON
@@ -135,6 +136,13 @@ class ChipLevelRepository @Inject constructor(
         val json = gson.toJson(tombstone)
         prefs.edit().putString(jobId.toString(), json).apply()
         // Remove from the in-memory map so the UI no longer shows the deleted record
+        val currentMap = _chipLevelData.value.toMutableMap()
+        currentMap.remove(jobId)
+        _chipLevelData.value = currentMap
+    }
+
+    fun permanentlyDeleteChipLevelInfo(jobId: Long) {
+        prefs.edit().remove(jobId.toString()).apply()
         val currentMap = _chipLevelData.value.toMutableMap()
         currentMap.remove(jobId)
         _chipLevelData.value = currentMap

@@ -9,6 +9,9 @@ interface JobEventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvent(event: JobEventEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEvents(events: List<JobEventEntity>)
+
     @Query("SELECT * FROM job_events WHERE jobId = :jobId AND isDeleted = 0 ORDER BY timestamp DESC")
     fun getEventsForJob(jobId: Long): Flow<List<JobEventEntity>>
 
@@ -20,6 +23,9 @@ interface JobEventDao {
 
     @Query("UPDATE job_events SET isDeleted = 0, lastModified = :timestamp WHERE jobId = :jobId")
     suspend fun restoreEventsForJob(jobId: Long, timestamp: Long)
+
+    @Query("DELETE FROM job_events WHERE jobId = :jobId")
+    suspend fun deleteEventsForJobPermanently(jobId: Long)
 
     @Query("SELECT * FROM job_events WHERE lastModified > :since")
     suspend fun getEventsModifiedSince(since: Long): List<JobEventEntity>
@@ -55,5 +61,10 @@ interface JobEventDao {
               LIMIT 1
           )
     """)
-    suspend fun getLastStatusChangeEvents(jobIds: List<Long>): List<JobEventEntity>
+    suspend fun getLastStatusChangeEventsInternal(jobIds: List<Long>): List<JobEventEntity>
+
+    suspend fun getLastStatusChangeEvents(jobIds: List<Long>): List<JobEventEntity> {
+        if (jobIds.isEmpty()) return emptyList()
+        return getLastStatusChangeEventsInternal(jobIds)
+    }
 }

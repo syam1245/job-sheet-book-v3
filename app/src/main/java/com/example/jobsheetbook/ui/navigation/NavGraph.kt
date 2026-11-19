@@ -6,9 +6,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
@@ -84,12 +82,10 @@ fun JobSheetNavGraph(navController: NavHostController) {
                 val viewModel = hiltViewModel<JobViewModel>(parentEntry)
                 
                 val jobId = parentEntry.arguments?.getString("jobId")?.toLongOrNull()
-                val resetPending = rememberSaveable(jobId) { mutableStateOf(true) }
                 LaunchedEffect(jobId) {
                     if (jobId != null) {
                         viewModel.loadJobForEditing(jobId)
-                    } else if (resetPending.value) {
-                        resetPending.value = false
+                    } else {
                         viewModel.resetForm()
                     }
                 }

@@ -18,10 +18,14 @@ object FirebaseModule {
     @Singleton
     fun provideFirestore(): FirebaseFirestore {
         val firestore = Firebase.firestore
-        val settings = FirebaseFirestoreSettings.Builder()
-            .setCacheSizeBytes(25L * 1024 * 1024) // 25MB cap for offline persistence
-            .build()
-        firestore.firestoreSettings = settings
+        try {
+            val settings = FirebaseFirestoreSettings.Builder()
+                .setCacheSizeBytes(25L * 1024 * 1024) // 25MB cap for offline persistence
+                .build()
+            firestore.firestoreSettings = settings
+        } catch (e: Exception) {
+            android.util.Log.w("FirebaseModule", "Firestore settings could not be updated or were already applied", e)
+        }
         return firestore
     }
 }

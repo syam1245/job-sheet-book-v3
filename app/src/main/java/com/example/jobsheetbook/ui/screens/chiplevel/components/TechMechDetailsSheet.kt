@@ -364,6 +364,9 @@ private fun TechMechInfoView(
             color = colorScheme.onSurfaceVariant
         )
 
+        val effectiveFinalCost = if (item.info.finalCost > 0) item.info.finalCost else item.job.finalCost
+        val effectiveProfit = if (effectiveFinalCost > 0) effectiveFinalCost - item.info.tmCost else 0
+
         Spacer(Modifier.height(16.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
@@ -378,7 +381,7 @@ private fun TechMechInfoView(
             Column {
                 Text("Final Cost", fontSize = 11.sp, color = colorScheme.outline)
                 Text(
-                    if (item.info.finalCost > 0) "₹${item.info.finalCost}" else "—",
+                    if (effectiveFinalCost > 0) "₹$effectiveFinalCost" else "—",
                     fontSize = 16.sp,
                     color = colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
@@ -387,7 +390,7 @@ private fun TechMechInfoView(
             Column(horizontalAlignment = Alignment.End) {
                 Text("Profit", fontSize = 11.sp, color = colorScheme.outline)
                 Text(
-                    if (item.info.profit > 0) "₹${item.info.profit}" else "—",
+                    if (effectiveProfit > 0) "₹$effectiveProfit" else "—",
                     fontSize = 16.sp,
                     color = BackInGreen,
                     fontWeight = FontWeight.Bold

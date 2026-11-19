@@ -31,7 +31,17 @@ class JobMapperTest {
             lastModified = 1500L,
             isDeleted = false,
             displayJobId = "D-00001",
-            isArchived = false
+            isArchived = false,
+            lineItems = listOf(
+                com.example.jobsheetbook.domain.models.LineItem(
+                    catalogId = "ram_upgrade",
+                    name = "RAM upgrade",
+                    variant = null,
+                    kind = com.example.jobsheetbook.domain.models.LineItemKind.UPGRADE,
+                    quantity = 1,
+                    unitPrice = 2500
+                )
+            )
         )
 
         val domain = entity.toDomain()
@@ -42,6 +52,12 @@ class JobMapperTest {
         assertEquals("John Doe", domain.customerName)
         assertEquals(listOf("path1", "path2"), domain.imagePaths)
         assertEquals(mapOf("adapter" to true), domain.accessories)
+        assertEquals(1, domain.lineItems.size)
+        assertEquals("ram_upgrade", domain.lineItems[0].catalogId)
+        assertEquals(2500, domain.lineItems[0].unitPrice)
+
+        val entityBack = domain.toEntity()
+        assertEquals(domain.lineItems, entityBack.lineItems)
     }
 
     @Test

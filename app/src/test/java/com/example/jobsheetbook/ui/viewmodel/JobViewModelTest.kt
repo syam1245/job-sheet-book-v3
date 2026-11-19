@@ -757,4 +757,358 @@ class JobViewModelTest {
             assertEquals(1200, event.finalCost)
         }
     }
+
+    @Test
+    fun `loadJobForEditing resolves finalCost from tracker when job finalCost is zero`() = runTest(testDispatcher) {
+        val job = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 44L, finalCost = 0)
+        coEvery { repository.getJobById(44L) } returns job
+        val trackerInfo = ChipLevelInfo(jobId = 44L, tmJobId = "TM-44", tmCost = 800, finalCost = 2200, workDone = "Replaced screen", tmStatus = "Not Marked")
+        coEvery { chipLevelRepo.getChipLevelInfo(44L) } returns trackerInfo
+
+        viewModel.loadJobForEditing(44L)
+        advanceUntilIdle()
+
+        val state = viewModel.jobFormUiState.value
+        assertTrue(state.isEditing)
+        assertTrue(state.hasTrackerRow)
+        assertEquals(2200, state.finalCost)
+    }
+
+    @Test
+    fun `saveJob syncs finalCost to tracker record when editing and tracker exists`() = runTest(testDispatcher) {
+        val job = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 45L, finalCost = 1000)
+        coEvery { repository.getJobById(45L) } returns job
+        val trackerInfo = ChipLevelInfo(jobId = 45L, tmJobId = "TM-45", tmCost = 500, finalCost = 1000, workDone = "Done", tmStatus = "Not Marked")
+        coEvery { chipLevelRepo.getChipLevelInfo(45L) } returns trackerInfo
+        val savedTrackerSlot = slot<ChipLevelInfo>()
+        coEvery { chipLevelRepo.saveChipLevelInfo(capture(savedTrackerSlot)) } just Runs
+        coEvery { repository.uploadChipLevelInfo(any()) } just Runs
+        coEvery { manageJobUseCase.updateJob(any()) } just Runs
+        coEvery { repository.insertEvent(any()) } just Runs
+        coEvery { repository.saveCustomer(any()) } just Runs
+        coEvery { repository.getNextJobId() } returns 46L
+
+        viewModel.loadJobForEditing(45L)
+        advanceUntilIdle()
+
+        viewModel.onFinalCostChange("2500")
+        viewModel.saveJob {}
+        advanceUntilIdle()
+
+        assertEquals(2500, savedTrackerSlot.captured.finalCost)
+        coVerify(exactly = 1) { repository.uploadChipLevelInfo(savedTrackerSlot.captured) }
+    }
+
+    @Test
+    fun `adding an item updates estimatedCost and finalCost when unedited`() = runTest(testDispatcher) {
+        viewModel.resetForm()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.jobFormUiState.value.estimateEdited)
+        assertFalse(viewModel.jobFormUiState.value.finalCostEdited)
+
+        val spare = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "display_change",
+            name = "Display change",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = 5000
+        )
+        viewModel.addLineItem(spare)
+
+        val state = viewModel.jobFormUiState.value
+        assertEquals(500, state.serviceCharge)
+        assertEquals(5500, state.itemTotal)
+        assertEquals(5500, state.estimatedCost)
+        assertEquals(5500, state.finalCost)
+    }
+
+    @Test
+    fun `editing estimatedCost stops it from following future line item changes and reset restores following`() = runTest(testDispatcher) {
+        viewModel.resetForm()
+        advanceUntilIdle()
+
+        val spare = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "display_change",
+            name = "Display change",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = 5000
+        )
+        viewModel.addLineItem(spare)
+        assertEquals(5500, viewModel.jobFormUiState.value.estimatedCost)
+
+        viewModel.onEstimatedCostChange("6000")
+        assertTrue(viewModel.jobFormUiState.value.estimateEdited)
+        assertEquals(6000, viewModel.jobFormUiState.value.estimatedCost)
+
+        val service = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "os_install",
+            name = "OS install",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE,
+            quantity = 1,
+            unitPrice = 600
+        )
+        viewModel.addLineItem(service)
+
+        // Total is 5000 + 600 + 500 = 6100
+        val stateAfterSecondItem = viewModel.jobFormUiState.value
+        assertEquals(6100, stateAfterSecondItem.itemTotal)
+        assertEquals(6000, stateAfterSecondItem.estimatedCost) // Stopped following
+        assertEquals(6100, stateAfterSecondItem.finalCost) // Continues following
+
+        viewModel.resetEstimatedCostToTotal()
+        val stateAfterReset = viewModel.jobFormUiState.value
+        assertFalse(stateAfterReset.estimateEdited)
+        assertEquals(6100, stateAfterReset.estimatedCost)
+    }
+
+    @Test
+    fun `editing finalCost stops following and reset restores following, and tracker row locks finalCost`() = runTest(testDispatcher) {
+        viewModel.resetForm()
+        advanceUntilIdle()
+
+        val spare = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "display_change",
+            name = "Display change",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = 5000
+        )
+        viewModel.addLineItem(spare)
+        assertEquals(5500, viewModel.jobFormUiState.value.finalCost)
+
+        viewModel.onFinalCostChange("7000")
+        assertTrue(viewModel.jobFormUiState.value.finalCostEdited)
+        assertEquals(7000, viewModel.jobFormUiState.value.finalCost)
+
+        val service = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "os_install",
+            name = "OS install",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE,
+            quantity = 1,
+            unitPrice = 600
+        )
+        viewModel.addLineItem(service)
+
+        val state = viewModel.jobFormUiState.value
+        assertEquals(6100, state.itemTotal)
+        assertEquals(7000, state.finalCost) // Did not change
+
+        viewModel.resetFinalCostToTotal()
+        assertFalse(viewModel.jobFormUiState.value.finalCostEdited)
+        assertEquals(6100, viewModel.jobFormUiState.value.finalCost)
+
+        // Now test tracker row locking
+        val trackerJob = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 99L, finalCost = 3000)
+        coEvery { repository.getJobById(99L) } returns trackerJob
+        val trackerInfo = ChipLevelInfo(jobId = 99L, tmJobId = "TM-99", tmCost = 1000, finalCost = 3000, workDone = "Replaced chip", tmStatus = "In Hand")
+        coEvery { chipLevelRepo.getChipLevelInfo(99L) } returns trackerInfo
+
+        viewModel.loadJobForEditing(99L)
+        advanceUntilIdle()
+
+        val loadedState = viewModel.jobFormUiState.value
+        assertTrue(loadedState.hasTrackerRow)
+        assertTrue(loadedState.isFinalCostReadOnly)
+        assertEquals(3000, loadedState.finalCost)
+
+        // Adding an item should NOT change finalCost when hasTrackerRow is true
+        viewModel.addLineItem(spare)
+        assertEquals(3000, viewModel.jobFormUiState.value.finalCost)
+    }
+
+    @Test
+    fun `edit-load sets flags correctly for jobs with and without line items`() = runTest(testDispatcher) {
+        // Job with line items
+        val item = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "display_change",
+            name = "Display change",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = 5000
+        )
+        val sc = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = null,
+            name = "Service charge",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE,
+            quantity = 1,
+            unitPrice = 500
+        )
+        val jobWithItems = mockJob(JobStatus.RECEIVED).copy(
+            jobId = 50L,
+            estimatedCost = 5500, // matches total
+            finalCost = 6000, // differs from total (5500)
+            remarks = "Display change | Customer needs it today",
+            lineItems = listOf(item, sc)
+        )
+        coEvery { repository.getJobById(50L) } returns jobWithItems
+        coEvery { chipLevelRepo.getChipLevelInfo(50L) } returns null
+
+        viewModel.loadJobForEditing(50L)
+        advanceUntilIdle()
+
+        val stateWithItems = viewModel.jobFormUiState.value
+        assertEquals(1, stateWithItems.lineItems.size)
+        assertEquals(500, stateWithItems.serviceCharge)
+        assertFalse(stateWithItems.estimateEdited) // 5500 == 5500
+        assertTrue(stateWithItems.finalCostEdited) // 6000 != 5500
+        assertTrue(stateWithItems.serviceChargeEdited)
+        assertEquals("Customer needs it today", stateWithItems.remarks)
+
+        // Job without line items (old job)
+        val oldJob = mockJob(JobStatus.RECEIVED).copy(
+            jobId = 51L,
+            estimatedCost = 4000,
+            finalCost = 4000,
+            remarks = "Old style remarks with pipe | intact",
+            lineItems = emptyList()
+        )
+        coEvery { repository.getJobById(51L) } returns oldJob
+        coEvery { chipLevelRepo.getChipLevelInfo(51L) } returns null
+
+        viewModel.loadJobForEditing(51L)
+        advanceUntilIdle()
+
+        val stateOldJob = viewModel.jobFormUiState.value
+        assertTrue(stateOldJob.lineItems.isEmpty())
+        assertEquals(0, stateOldJob.serviceCharge)
+        assertTrue(stateOldJob.estimateEdited)
+        assertTrue(stateOldJob.finalCostEdited)
+        assertFalse(stateOldJob.serviceChargeEdited)
+        assertEquals("Old style remarks with pipe | intact", stateOldJob.remarks)
+    }
+
+    @Test
+    fun `old remarks are preserved verbatim when lineItems is empty on save`() = runTest(testDispatcher) {
+        val oldJob = mockJob(JobStatus.RECEIVED).copy(
+            jobId = 52L,
+            customerPhone = "9876543210",
+            customerName = "Old Customer",
+            remarks = "Exact unformatted free text from old version",
+            lineItems = emptyList()
+        )
+        coEvery { repository.getJobById(52L) } returns oldJob
+        coEvery { repository.getJobByIdIncludingDeleted(52L) } returns oldJob
+        coEvery { repository.getCustomerByPhone(any()) } returns null
+        coEvery { chipLevelRepo.getChipLevelInfo(52L) } returns null
+        coEvery { repository.saveCustomer(any()) } just Runs
+        val updatedSlot = slot<Job>()
+        coEvery { manageJobUseCase.updateJob(capture(updatedSlot)) } just Runs
+        coEvery { repository.insertEvent(any()) } just Runs
+        coEvery { repository.getNextJobId() } returns 53L
+
+        viewModel.loadJobForEditing(52L)
+        advanceUntilIdle()
+
+        viewModel.saveJob {}
+        advanceUntilIdle()
+
+        assertEquals("Exact unformatted free text from old version", updatedSlot.captured.remarks)
+        assertTrue(updatedSlot.captured.lineItems.isEmpty())
+    }
+
+    @Test
+    fun `service charge row auto-updates when a spare is added, stops auto-updating once edited`() = runTest(testDispatcher) {
+        viewModel.resetForm()
+        advanceUntilIdle()
+
+        val service = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "os_install",
+            name = "OS install",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE,
+            quantity = 1,
+            unitPrice = 600
+        )
+        viewModel.addLineItem(service)
+        assertEquals(0, viewModel.jobFormUiState.value.serviceCharge)
+        assertFalse(viewModel.jobFormUiState.value.serviceChargeEdited)
+
+        val spare = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "battery_change",
+            name = "Battery change",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = 3500
+        )
+        viewModel.addLineItem(spare)
+        assertEquals(500, viewModel.jobFormUiState.value.serviceCharge)
+        assertFalse(viewModel.jobFormUiState.value.serviceChargeEdited)
+
+        viewModel.onServiceChargeChange(750)
+        assertEquals(750, viewModel.jobFormUiState.value.serviceCharge)
+        assertTrue(viewModel.jobFormUiState.value.serviceChargeEdited)
+
+        // Removing the spare item should not reset edited service charge to 0
+        viewModel.removeLineItem(1) // remove spare
+        assertEquals(750, viewModel.jobFormUiState.value.serviceCharge)
+    }
+
+    @Test
+    fun `quick job flow saves line items correctly when present`() = runTest(testDispatcher) {
+        coEvery { repository.getNextJobId() } returns 60L
+        coEvery { repository.getJobById(any()) } returns null
+        coEvery { repository.getJobByIdIncludingDeleted(any()) } returns null
+        coEvery { repository.saveCustomer(any()) } just Runs
+        val savedSlot = slot<Job>()
+        coEvery { manageJobUseCase.saveJob(capture(savedSlot)) } returns 60L
+        coEvery { repository.insertEvent(any()) } just Runs
+
+        viewModel.resetForm()
+        viewModel.setQuickMode(true)
+        viewModel.onCustomerPhoneChange("9876543210")
+        viewModel.onCustomerNameChange("Quick Customer")
+        viewModel.onJobIdChange("D-00060")
+
+        val item = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "keyboard_change",
+            name = "Keyboard change",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = 2000
+        )
+        viewModel.addLineItem(item)
+
+        viewModel.saveJob {}
+        advanceUntilIdle()
+
+        val saved = savedSlot.captured
+        assertEquals(JobStatus.DELIVERED, saved.status)
+        assertEquals("Delivered", saved.rawStatus)
+        assertEquals(2, saved.lineItems.size) // Keyboard change + Service charge
+        assertEquals(2500, saved.finalCost)
+        assertTrue(saved.remarks.contains("Keyboard change"))
+    }
+
+    @Test
+    fun `permanentlyDeleteJob cleans up repository, chip level, and parts order`() = runTest(testDispatcher) {
+        coEvery { repository.permanentlyDeleteJob(123L) } returns true
+
+        var callbackResult: Boolean? = null
+        viewModel.permanentlyDeleteJob(123L) { result ->
+            callbackResult = result
+        }
+        advanceUntilIdle()
+
+        assertTrue(callbackResult == true)
+        coVerify(exactly = 1) { repository.permanentlyDeleteJob(123L) }
+        verify(exactly = 1) { chipLevelRepo.permanentlyDeleteChipLevelInfo(123L) }
+        verify(exactly = 1) { partsOrderRepo.clearState(123L) }
+    }
+
+    @Test
+    fun `permanentlyDeleteJob does not clean up tracker when repo returns false`() = runTest(testDispatcher) {
+        coEvery { repository.permanentlyDeleteJob(123L) } returns false
+
+        var callbackResult: Boolean? = null
+        viewModel.permanentlyDeleteJob(123L) { result ->
+            callbackResult = result
+        }
+        advanceUntilIdle()
+
+        assertFalse(callbackResult == true)
+        coVerify(exactly = 1) { repository.permanentlyDeleteJob(123L) }
+        verify(exactly = 0) { chipLevelRepo.permanentlyDeleteChipLevelInfo(123L) }
+        verify(exactly = 0) { partsOrderRepo.clearState(123L) }
+    }
 }

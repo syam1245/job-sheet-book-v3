@@ -6,10 +6,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Assignment
@@ -40,6 +45,8 @@ import com.example.jobsheetbook.util.WhatsAppUtil
 import java.text.SimpleDateFormat
 import java.util.*
 
+import androidx.compose.ui.res.stringResource
+import com.example.jobsheetbook.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -54,7 +61,10 @@ fun JobPreviewScreen(
 ) {
     var partsOrderTrigger by remember { mutableStateOf(0) }
     
-    val uiState by viewModel.getJobPreviewUiState(jobId, partsOrderTrigger).collectAsState(initial = JobPreviewUiState())
+    val previewFlow = remember(jobId, partsOrderTrigger) {
+        viewModel.getJobPreviewUiState(jobId, partsOrderTrigger)
+    }
+    val uiState by previewFlow.collectAsStateWithLifecycle(initialValue = JobPreviewUiState())
     val job = uiState.job
     val events = uiState.events
     val partsState = uiState.partsState
@@ -205,7 +215,10 @@ fun JobPreviewScreen(
                     var tmJobId by remember { mutableStateOf("") }
                     var workDone by remember { mutableStateOf("") }
                     var tmCostStr by remember { mutableStateOf("") }
-                    var finalCostStr by remember { mutableStateOf(if (currentJob.finalCost > 0) currentJob.finalCost.toString() else "") }
+                    var finalCostStr by remember(currentJob.finalCost, uiState.chipLevelInfo?.finalCost) {
+                        val cost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(currentJob.finalCost, uiState.chipLevelInfo?.finalCost)
+                        mutableStateOf(if (cost > 0) cost.toString() else "")
+                    }
 
                     val calculatedProfit = remember(tmCostStr, finalCostStr) {
                         val final = finalCostStr.toIntOrNull() ?: 0
@@ -418,8 +431,9 @@ fun JobPreviewScreen(
                     if (currentJob.estimatedCost > 0) {
                         DetailRow("Estimated Cost", "₹${currentJob.estimatedCost}")
                     }
-                    if (currentJob.finalCost > 0) {
-                        DetailRow("Final Cost", "₹${currentJob.finalCost}")
+                    val effectiveFinalCost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(currentJob.finalCost, uiState.chipLevelInfo?.finalCost)
+                    if (effectiveFinalCost > 0) {
+                        DetailRow("Final Cost", "₹$effectiveFinalCost")
                     }
                 }
 
@@ -457,10 +471,99 @@ fun JobPreviewScreen(
                     }
                 }
 
+                // ── Services and Spares ──
+                if (currentJob.lineItems.isNotEmpty()) {
+                    SectionCard(icon = Icons.Outlined.Build, title = stringResource(R.string.title_services_and_spares)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            currentJob.lineItems.forEach { item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val displayName = if (!item.variant.isNullOrBlank()) {
+                                            "${item.name} (${item.variant})"
+                                        } else {
+                                            item.name
+                                        }
+                                        Text(displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        if (item.quantity > 1) {
+                                            Text(
+                                                "${item.quantity} × ₹${item.unitPrice}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "₹${item.quantity * item.unitPrice}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    stringResource(R.string.label_total),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                val total = currentJob.lineItems.sumOf { it.quantity * it.unitPrice }
+                                Text(
+                                    "₹$total",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // ── Remarks ──
                 if (currentJob.remarks.isNotBlank()) {
                     SectionCard(icon = Icons.AutoMirrored.Outlined.Notes, title = "Remarks") {
                         Text(currentJob.remarks, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // ── Device Photos ──
+                if (currentJob.imagePaths.isNotEmpty()) {
+                    SectionCard(icon = Icons.Outlined.PhotoCamera, title = "Device Photos (${currentJob.imagePaths.size})") {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(currentJob.imagePaths, key = { it }) { path ->
+                                Card(
+                                    modifier = Modifier.size(100.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(path)
+                                            .size(300)
+                                            .memoryCacheKey(path + "_thumb")
+                                            .build(),
+                                        contentDescription = "Device Photo",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

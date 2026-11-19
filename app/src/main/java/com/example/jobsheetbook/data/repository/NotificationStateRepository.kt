@@ -65,7 +65,12 @@ class NotificationStateRepository @Inject constructor(
     }
 
     fun clearAllStates() {
+        val migrationVersion = prefs.getInt("migration_version", 0)
         prefs.edit().clear().apply()
+        // Preserve the migration marker so completed migrations don't re-run
+        if (migrationVersion > 0) {
+            prefs.edit().putInt("migration_version", migrationVersion).apply()
+        }
     }
 
     fun hasCompletedMigration(version: Int): Boolean {

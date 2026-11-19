@@ -116,6 +116,24 @@ class SaveChipLevelChargesUseCaseTest {
     }
 
     @Test
+    fun `does not update job when finalCost is zero even if job had a cost`() = runTest {
+        val job = mockJob(finalCost = 1500)
+        coEvery { jobRepository.getJobById(1L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(1L) } returns null
+
+        useCase.execute(
+            jobId = 1L,
+            tmJobId = "TM-103",
+            workDone = "Diagnostic",
+            tmCost = 500,
+            finalCost = 0
+        )
+
+        coVerify { chipLevelRepo.saveChipLevelInfo(any()) }
+        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+    }
+
+    @Test
     fun `preserves existing pickedUp and pickedUpAt and tmStatus from previous record`() = runTest {
         val existingInfo = ChipLevelInfo(
             jobId = 1L,

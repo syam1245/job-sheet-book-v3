@@ -213,7 +213,7 @@ private fun takePhoto(
     val outputDirectory = context.getExternalFilesDir(null) ?: context.filesDir
     val photoFile = File(
         outputDirectory,
-        SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(System.currentTimeMillis()) + ".jpg"
+        SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(System.currentTimeMillis()) + ".jpg"
     )
 
     val outputOptions = ImageCapture.OutputFileOptions.Builder(photoFile).build()

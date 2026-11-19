@@ -43,6 +43,13 @@ fun ScannerScreen(
         BarcodeScanning.getClient(options)
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            cameraExecutor.shutdown()
+            scanner.close()
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->

@@ -91,13 +91,27 @@ data class JobFormUiState(
     val estimatedCost: Int = 0,
     val finalCost: Int = 0,
     val createdAtInput: Long? = null,
-    val capturedImageUris: List<Uri> = emptyList()
-)
+    val capturedImageUris: List<Uri> = emptyList(),
+    val lineItems: List<com.example.jobsheetbook.domain.models.LineItem> = emptyList(),
+    val serviceCharge: Int = 0,
+    val estimateEdited: Boolean = false,
+    val finalCostEdited: Boolean = false,
+    val serviceChargeEdited: Boolean = false,
+    val isTerminalStatus: Boolean = false
+) {
+    val isFinalCostReadOnly: Boolean
+        get() = hasTrackerRow || (isEditing && isTerminalStatus)
+
+    val itemTotal: Int
+        get() = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(lineItems) +
+            serviceCharge
+}
 
 data class JobPreviewUiState(
     val job: Job? = null,
     val events: List<JobEventEntity> = emptyList(),
-    val partsState: PartsOrderState? = null
+    val partsState: PartsOrderState? = null,
+    val chipLevelInfo: ChipLevelInfo? = null
 )
 
 data class ChipLevelJobItem(
@@ -152,90 +166,105 @@ class JobViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            combine(
-                _searchQuery.debounce(300),
-                _selectedStatusFilter,
-                _jobsLimit,
-                _refreshTrigger
-            ) { query, status, limit, _ ->
-                val searchKey = when (val res = PhoneNormalizer.normalize(query)) {
-                    is PhoneNormalizer.Result.Valid -> res.stored
-                    else -> query
+            try {
+                combine(
+                    _searchQuery.debounce(300),
+                    _selectedStatusFilter,
+                    _jobsLimit,
+                    _refreshTrigger
+                ) { query, status, limit, _ ->
+                    val searchKey = when (val res = PhoneNormalizer.normalize(query)) {
+                        is PhoneNormalizer.Result.Valid -> res.stored
+                        else -> query
+                    }
+                    repository.getJobsWithLimit(query = searchKey, status = status, limit = limit)
+                }.flatMapLatest { it }
+                .catch { e -> android.util.Log.e("JobViewModel", "Error collecting jobsWithLimit", e) }
+                .collect { jobs ->
+                    _dashboardUiState.update { it.copy(currentJobs = jobs) }
                 }
-                repository.getJobsWithLimit(query = searchKey, status = status, limit = limit)
-            }.flatMapLatest { it }.collect { jobs ->
-                _dashboardUiState.update { it.copy(currentJobs = jobs) }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Failed jobsWithLimit launch", e)
             }
         }
 
         viewModelScope.launch {
-            combine(
-                _searchQuery.debounce(300),
-                _selectedStatusFilter,
-                _refreshTrigger
-            ) { query, status, _ ->
-                val searchKey = when (val res = PhoneNormalizer.normalize(query)) {
-                    is PhoneNormalizer.Result.Valid -> res.stored
-                    else -> query
+            try {
+                combine(
+                    _searchQuery.debounce(300),
+                    _selectedStatusFilter,
+                    _refreshTrigger
+                ) { query, status, _ ->
+                    val searchKey = when (val res = PhoneNormalizer.normalize(query)) {
+                        is PhoneNormalizer.Result.Valid -> res.stored
+                        else -> query
+                    }
+                    repository.getFilteredJobsCount(query = searchKey, status = status)
+                }.flatMapLatest { it }
+                .catch { e -> android.util.Log.e("JobViewModel", "Error collecting filteredJobsCount", e) }
+                .collect { count ->
+                    _dashboardUiState.update { it.copy(filteredJobsCount = count) }
                 }
-                repository.getFilteredJobsCount(query = searchKey, status = status)
-            }.flatMapLatest { it }.collect { count ->
-                _dashboardUiState.update { it.copy(filteredJobsCount = count) }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Failed filteredJobsCount launch", e)
             }
         }
 
-        val statuses = listOf("Received", "Ready", "Work in-progress", "Chip-Level", "Return", "Delivered")
-        statuses.forEach { status ->
-            viewModelScope.launch {
-                repository.getStatusCount(status).collect { count ->
-                    _dashboardUiState.update { state ->
-                        when (status) {
-                            "Received" -> state.copy(receivedCount = count)
-                            "Ready" -> state.copy(readyCount = count)
-                            "Work in-progress" -> state.copy(inProgressCount = count)
-                            "Chip-Level" -> state.copy(activeChipLevelCount = count)
-                            "Return" -> state.copy(returnCount = count)
-                            "Delivered" -> state.copy(deliveredCount = count)
-                            else -> state
+        viewModelScope.launch {
+            try {
+                repository.getDashboardSummaryCounts()
+                    .catch { e -> android.util.Log.e("JobViewModel", "Error collecting dashboard summary counts", e) }
+                    .collect { counts ->
+                        _dashboardUiState.update { state ->
+                            state.copy(
+                                totalJobsCount = counts.totalCount,
+                                activeJobsCount = counts.activeCount,
+                                receivedCount = counts.receivedCount,
+                                readyCount = counts.readyCount,
+                                inProgressCount = counts.inProgressCount,
+                                activeChipLevelCount = counts.chipLevelCount,
+                                returnCount = counts.returnCount,
+                                deliveredCount = counts.deliveredCount,
+                                newestJobsCount = counts.newestCount,
+                                oldJobsCount = counts.oldJobsCount
+                            )
                         }
                     }
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            repository.getTotalJobsCount().collect { count ->
-                _dashboardUiState.update { it.copy(totalJobsCount = count) }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Failed getDashboardSummaryCounts launch", e)
             }
         }
         viewModelScope.launch {
-            repository.getActiveJobsCount().collect { count ->
-                _dashboardUiState.update { it.copy(activeJobsCount = count) }
+            try {
+                repository.getUrgentJobCount()
+                    .catch { e -> android.util.Log.e("JobViewModel", "Error collecting urgent job count", e) }
+                    .collect { count ->
+                        _dashboardUiState.update { it.copy(urgentJobCount = count) }
+                    }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Failed getUrgentJobCount launch", e)
             }
         }
         viewModelScope.launch {
-            repository.getNewestJobsCount().collect { count ->
-                _dashboardUiState.update { it.copy(newestJobsCount = count) }
+            try {
+                repository.getUrgentJobs()
+                    .catch { e -> android.util.Log.e("JobViewModel", "Error collecting urgent jobs", e) }
+                    .collect { jobs ->
+                        _dashboardUiState.update { it.copy(urgentJobs = jobs) }
+                    }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Failed getUrgentJobs launch", e)
             }
         }
         viewModelScope.launch {
-            repository.getOldJobsCount().collect { count ->
-                _dashboardUiState.update { it.copy(oldJobsCount = count) }
-            }
-        }
-        viewModelScope.launch {
-            repository.getUrgentJobCount().collect { count ->
-                _dashboardUiState.update { it.copy(urgentJobCount = count) }
-            }
-        }
-        viewModelScope.launch {
-            repository.getUrgentJobs().collect { jobs ->
-                _dashboardUiState.update { it.copy(urgentJobs = jobs) }
-            }
-        }
-        viewModelScope.launch {
-            repository.getOverdueJobs().collect { jobs ->
-                _dashboardUiState.update { it.copy(overdueJobs = jobs) }
+            try {
+                repository.getOverdueJobs()
+                    .catch { e -> android.util.Log.e("JobViewModel", "Error collecting overdue jobs", e) }
+                    .collect { jobs ->
+                        _dashboardUiState.update { it.copy(overdueJobs = jobs) }
+                    }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Failed getOverdueJobs launch", e)
             }
         }
     }
@@ -342,18 +371,39 @@ class JobViewModel @Inject constructor(
     private val _jobFormUiState = MutableStateFlow(JobFormUiState())
     val jobFormUiState = _jobFormUiState.asStateFlow()
 
+    private val coroutineExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.e("JobViewModel", "Unhandled coroutine error caught safely", throwable)
+    }
+
     init {
-        viewModelScope.launch {
-            val nextId = repository.getNextJobId()
-            if (!_jobFormUiState.value.isEditing) {
-                _jobFormUiState.update { it.copy(jobIdInput = String.format("D-%05d", nextId)) }
+        viewModelScope.launch(dispatcher + coroutineExceptionHandler) {
+            try {
+                val nextId = repository.getNextJobId()
+                if (!_jobFormUiState.value.isEditing) {
+                    _jobFormUiState.update { it.copy(jobIdInput = String.format("D-%05d", nextId)) }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Error fetching next job ID on launch", e)
+            }
+        }
+
+        // When DB is initially empty (e.g. fresh install, cleared storage), automatically sync from cloud
+        viewModelScope.launch(dispatcher + coroutineExceptionHandler) {
+            try {
+                val totalCount = repository.getTotalJobsCount().first()
+                if (totalCount == 0) {
+                    android.util.Log.d("JobViewModel", "Local DB is empty; initiating automatic initial sync from Firestore")
+                    triggerManualSync()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Error checking total count on startup", e)
             }
         }
 
         // One-time startup fix: recover jobs wrongly archived by the instant-archive bug
         // and migrate any leftover vendor statuses back to "Chip-Level".
         if (!notificationStateRepo.hasCompletedMigration(2)) {
-            viewModelScope.launch {
+            viewModelScope.launch(dispatcher + coroutineExceptionHandler) {
                 try {
                     val legacyCount = repository.countLegacyVendorStatusJobs()
                     android.util.Log.d("VENDOR_CLEANUP", "Legacy vendor status count: $legacyCount")
@@ -368,7 +418,9 @@ class JobViewModel @Inject constructor(
                             manageJobUseCase.updateJob(job.copy(status = JobStatus.CHIP_LEVEL, rawStatus = "Chip-Level"))
                         }
                     notificationStateRepo.markMigrationComplete(2)
-                } catch (_: Exception) { }
+                } catch (e: Exception) {
+                    android.util.Log.e("JobViewModel", "Error in migration 2 cleanup", e)
+                }
             }
         }
 
@@ -376,35 +428,45 @@ class JobViewModel @Inject constructor(
         _jobFormUiState.map { it.customerPhone }
             .distinctUntilChanged()
             .debounce(500)
+            .catch { e -> android.util.Log.e("JobViewModel", "customerPhone flow error", e) }
             .onEach { phone ->
-                val norm = PhoneNormalizer.normalize(phone)
-                if (norm is PhoneNormalizer.Result.Valid) {
-                    val customer = repository.getCustomerByPhone(norm.stored)
-                    customer?.let {
-                        _jobFormUiState.update { state -> state.copy(customerName = it.name) }
+                try {
+                    val norm = PhoneNormalizer.normalize(phone)
+                    if (norm is PhoneNormalizer.Result.Valid) {
+                        val customer = repository.getCustomerByPhone(norm.stored)
+                        customer?.let {
+                            _jobFormUiState.update { state -> state.copy(customerName = it.name) }
+                        }
                     }
+                } catch (e: Exception) {
+                    android.util.Log.e("JobViewModel", "Error resolving customer by phone", e)
                 }
             }.launchIn(viewModelScope)
             
         _jobFormUiState.map { it.jobIdInput }
             .distinctUntilChanged()
             .debounce(500)
+            .catch { e -> android.util.Log.e("JobViewModel", "jobIdInput flow error", e) }
             .onEach { idStr ->
-                if (!_jobFormUiState.value.isEditing && idStr.isNotBlank()) {
-                    val numericStr = idStr.trimStart { !it.isDigit() }
-                    val id = numericStr.toLongOrNull()
-                    if (id != null) {
-                        val existingJob = repository.getJobById(id)
-                        if (existingJob != null) {
-                            _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists") }
+                try {
+                    if (!_jobFormUiState.value.isEditing && idStr.isNotBlank()) {
+                        val numericStr = idStr.trimStart { !it.isDigit() }
+                        val id = numericStr.toLongOrNull()
+                        if (id != null) {
+                            val existingJob = repository.getJobById(id)
+                            if (existingJob != null) {
+                                _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists") }
+                            } else {
+                                _jobFormUiState.update { it.copy(jobIdError = null) }
+                            }
                         } else {
                             _jobFormUiState.update { it.copy(jobIdError = null) }
                         }
                     } else {
                         _jobFormUiState.update { it.copy(jobIdError = null) }
                     }
-                } else {
-                    _jobFormUiState.update { it.copy(jobIdError = null) }
+                } catch (e: Exception) {
+                    android.util.Log.e("JobViewModel", "Error checking duplicate jobId", e)
                 }
             }.launchIn(viewModelScope)
     }
@@ -490,11 +552,95 @@ class JobViewModel @Inject constructor(
     }
 
     fun onEstimatedCostChange(cost: String) {
-        _jobFormUiState.update { it.copy(estimatedCost = cost.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0) }
+        _jobFormUiState.update { it.copy(estimatedCost = cost.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0, estimateEdited = true) }
     }
 
     fun onFinalCostChange(cost: String) {
-        _jobFormUiState.update { it.copy(finalCost = cost.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0) }
+        _jobFormUiState.update { it.copy(finalCost = cost.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0, finalCostEdited = true) }
+    }
+
+    fun resetEstimatedCostToTotal() {
+        _jobFormUiState.update { state ->
+            state.copy(estimatedCost = state.itemTotal, estimateEdited = false)
+        }
+    }
+
+    fun resetFinalCostToTotal() {
+        _jobFormUiState.update { state ->
+            if (state.isFinalCostReadOnly) state
+            else state.copy(finalCost = state.itemTotal, finalCostEdited = false)
+        }
+    }
+
+    fun addLineItem(item: com.example.jobsheetbook.domain.models.LineItem) {
+        _jobFormUiState.update { state ->
+            val newItems = state.lineItems + item
+            val newServiceCharge = if (state.serviceChargeEdited) {
+                state.serviceCharge
+            } else {
+                com.example.jobsheetbook.domain.catalog.LineItemMath.defaultServiceCharge(newItems)
+            }
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(newItems) + newServiceCharge
+            state.copy(
+                lineItems = newItems,
+                serviceCharge = newServiceCharge,
+                estimatedCost = if (!state.estimateEdited) total else state.estimatedCost,
+                finalCost = if (!state.finalCostEdited && !state.isFinalCostReadOnly) total else state.finalCost
+            )
+        }
+    }
+
+    fun removeLineItem(index: Int) {
+        _jobFormUiState.update { state ->
+            if (index !in state.lineItems.indices) return@update state
+            val newItems = state.lineItems.toMutableList().apply { removeAt(index) }
+            val newServiceCharge = if (newItems.isEmpty() && !state.serviceChargeEdited) {
+                0
+            } else if (state.serviceChargeEdited) {
+                state.serviceCharge
+            } else {
+                com.example.jobsheetbook.domain.catalog.LineItemMath.defaultServiceCharge(newItems)
+            }
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(newItems) + newServiceCharge
+            state.copy(
+                lineItems = newItems,
+                serviceCharge = newServiceCharge,
+                estimatedCost = if (!state.estimateEdited) total else state.estimatedCost,
+                finalCost = if (!state.finalCostEdited && !state.isFinalCostReadOnly) total else state.finalCost
+            )
+        }
+    }
+
+    fun updateLineItem(index: Int, updated: com.example.jobsheetbook.domain.models.LineItem) {
+        _jobFormUiState.update { state ->
+            if (index !in state.lineItems.indices) return@update state
+            val newItems = state.lineItems.toMutableList().apply { set(index, updated) }
+            val newServiceCharge = if (state.serviceChargeEdited) {
+                state.serviceCharge
+            } else {
+                com.example.jobsheetbook.domain.catalog.LineItemMath.defaultServiceCharge(newItems)
+            }
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(newItems) + newServiceCharge
+            state.copy(
+                lineItems = newItems,
+                serviceCharge = newServiceCharge,
+                estimatedCost = if (!state.estimateEdited) total else state.estimatedCost,
+                finalCost = if (!state.finalCostEdited && !state.isFinalCostReadOnly) total else state.finalCost
+            )
+        }
+    }
+
+    fun onServiceChargeChange(charge: Int) {
+        _jobFormUiState.update { state ->
+            val newCharge = charge.coerceAtLeast(0)
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(state.lineItems) + newCharge
+            state.copy(
+                serviceCharge = newCharge,
+                serviceChargeEdited = true,
+                estimatedCost = if (!state.estimateEdited) total else state.estimatedCost,
+                finalCost = if (!state.finalCostEdited && !state.isFinalCostReadOnly) total else state.finalCost
+            )
+        }
     }
 
     fun addCapturedImage(uri: Uri) {
@@ -530,7 +676,38 @@ class JobViewModel @Inject constructor(
 
                 val originalPhoneWasBlank = job.customerPhone.isBlank()
                 val displayCustomerName = if (originalPhoneWasBlank && job.customerName == WALK_IN_NAME) "" else job.customerName
-                val hasTrackerRow = chipLevelRepo.getChipLevelInfo(jobId) != null
+                val trackerInfo = chipLevelRepo.getChipLevelInfo(jobId)
+                val hasTrackerRow = trackerInfo != null
+                val resolvedFinalCost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(job.finalCost, trackerInfo?.finalCost)
+                val isTerminal = job.rawStatus in listOf("Delivered", "Return")
+
+                val scItem = job.lineItems.firstOrNull { it.kind == com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE }
+                val regularLineItems = job.lineItems.filter { it.kind != com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE }
+                val scAmount = scItem?.unitPrice ?: 0
+                val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(job.lineItems)
+
+                val loadedItems: List<com.example.jobsheetbook.domain.models.LineItem>
+                val loadedSc: Int
+                val estEdited: Boolean
+                val fcEdited: Boolean
+                val scEdited: Boolean
+                val freeText: String
+
+                if (job.lineItems.isNotEmpty()) {
+                    loadedItems = regularLineItems
+                    loadedSc = scAmount
+                    estEdited = (job.estimatedCost != total)
+                    fcEdited = (resolvedFinalCost != total)
+                    scEdited = true
+                    freeText = com.example.jobsheetbook.domain.catalog.RemarksBuilder.parseFreeText(job.remarks, hasLineItems = true)
+                } else {
+                    loadedItems = emptyList()
+                    loadedSc = 0
+                    estEdited = true
+                    fcEdited = true
+                    scEdited = false
+                    freeText = com.example.jobsheetbook.domain.catalog.RemarksBuilder.parseFreeText(job.remarks, hasLineItems = false)
+                }
 
                 _jobFormUiState.update { state ->
                     state.copy(
@@ -539,7 +716,9 @@ class JobViewModel @Inject constructor(
                         isQuickMode = false,
                         originalPhoneWasBlank = originalPhoneWasBlank,
                         hasTrackerRow = hasTrackerRow,
+                        isTerminalStatus = isTerminal,
                         jobIdInput = job.displayId,
+                        jobIdError = null,
                         customerPhone = PhoneNormalizer.formatForDisplay(job.customerPhone),
                         customerName = displayCustomerName,
                         itemType = job.itemType,
@@ -547,18 +726,23 @@ class JobViewModel @Inject constructor(
                         model = job.model,
                         serialNumber = job.serialNumber,
                         devicePassword = job.devicePassword,
-                        remarks = job.remarks,
+                        remarks = freeText,
                         preselectedBrand = preBrand,
                         preselectedComplaints = complaints,
-                        preselectedCustomRemarks = customRem,
+                        preselectedCustomRemarks = freeText,
                         accessories = job.accessories,
                         capturedImageUris = job.imagePaths.map { Uri.parse(it) },
                         jobTypes = job.jobTypes,
                         dueDate = job.dueDate,
                         pendingReason = job.pendingReason,
                         estimatedCost = job.estimatedCost,
-                        finalCost = job.finalCost,
-                        createdAtInput = job.createdAt
+                        finalCost = resolvedFinalCost,
+                        createdAtInput = job.createdAt,
+                        lineItems = loadedItems,
+                        serviceCharge = loadedSc,
+                        estimateEdited = estEdited,
+                        finalCostEdited = fcEdited,
+                        serviceChargeEdited = scEdited
                     )
                 }
             }
@@ -590,6 +774,18 @@ class JobViewModel @Inject constructor(
         }
     }
 
+    fun permanentlyDeleteJob(jobId: Long, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val deleted = repository.permanentlyDeleteJob(jobId)
+            if (deleted) {
+                chipLevelRepo.permanentlyDeleteChipLevelInfo(jobId)
+                partsOrderRepo.clearState(jobId)
+                _refreshTrigger.update { it + 1 }
+            }
+            onComplete(deleted)
+        }
+    }
+
     suspend fun getJobById(jobId: Long): Job? {
         return repository.getJobById(jobId)
     }
@@ -605,12 +801,14 @@ class JobViewModel @Inject constructor(
     fun getJobPreviewUiState(jobId: Long, partsTrigger: Int): Flow<JobPreviewUiState> {
         return combine(
             getJobByIdFlow(jobId),
-            getJobEvents(jobId)
-        ) { job, events ->
+            getJobEvents(jobId),
+            chipLevelRepo.chipLevelData
+        ) { job, events, chipData ->
             JobPreviewUiState(
                 job = job,
                 events = events,
-                partsState = getPartsOrderState(jobId)
+                partsState = getPartsOrderState(jobId),
+                chipLevelInfo = chipData[jobId]
             )
         }
     }
@@ -776,15 +974,21 @@ class JobViewModel @Inject constructor(
         val input = uiState.jobIdInput.trim()
         
         viewModelScope.launch {
-            val parsedId = input.trimStart { !it.isDigit() }.toLongOrNull()
+            // The visible job number may be a custom display ID (for example INV-123).
+            // Only the built-in D-<digits> format or a bare number represents a database ID.
+            val parsedId = when {
+                input.all(Char::isDigit) -> input.toLongOrNull()
+                input.matches(Regex("D-[0-9]+", RegexOption.IGNORE_CASE)) ->
+                    input.substringAfter('-').toLongOrNull()
+                else -> null
+            }
             
             var finalJobId: Long = 0L
             
             if (uiState.isEditing) {
+                // A job's primary key is stable after creation. Editing its displayed number
+                // must not delete/recreate the job and detach its events or tracker data.
                 finalJobId = uiState.editingJobId!!
-                if (parsedId != null && parsedId != finalJobId) {
-                    finalJobId = parsedId
-                }
             } else {
                 finalJobId = parsedId ?: repository.getNextJobId()
             }
@@ -820,6 +1024,25 @@ class JobViewModel @Inject constructor(
             }
             val statusEnum = if (isQuickSave) JobStatus.DELIVERED else JobStatus.fromString(rawStatusVal)
 
+            val persistedLineItems = uiState.lineItems + listOfNotNull(
+                if (uiState.serviceCharge > 0) {
+                    com.example.jobsheetbook.domain.models.LineItem(
+                        catalogId = null,
+                        name = "Service charge",
+                        variant = null,
+                        kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE,
+                        quantity = 1,
+                        unitPrice = uiState.serviceCharge
+                    )
+                } else null
+            )
+
+            val finalRemarks = if (uiState.lineItems.isNotEmpty()) {
+                com.example.jobsheetbook.domain.catalog.RemarksBuilder.buildRemarks(uiState.lineItems, uiState.remarks)
+            } else {
+                uiState.remarks
+            }
+
             val job = Job(
                 jobId = finalJobId,
                 customerPhone = normalizedPhone,
@@ -830,7 +1053,7 @@ class JobViewModel @Inject constructor(
                 model = uiState.model,
                 serialNumber = uiState.serialNumber,
                 devicePassword = uiState.devicePassword,
-                remarks = uiState.remarks,
+                remarks = finalRemarks,
                 imagePaths = uiState.capturedImageUris.map { it.toString() },
                 accessories = uiState.accessories,
                 status = statusEnum,
@@ -840,18 +1063,20 @@ class JobViewModel @Inject constructor(
                 pendingReason = uiState.pendingReason,
                 estimatedCost = uiState.estimatedCost,
                 finalCost = uiState.finalCost,
-                displayJobId = if (input.contains("-")) input else null,
+                displayJobId = if (parsedId == null) input else null,
                 isArchived = if (rawStatusVal in listOf("Delivered", "Return")) existingJob?.isArchived ?: false else false,
                 lastModified = existingJob?.lastModified ?: System.currentTimeMillis(),
-                isDeleted = existingJob?.isDeleted ?: false
+                isDeleted = existingJob?.isDeleted ?: false,
+                lineItems = persistedLineItems
             )
             
             if (uiState.isEditing) {
-                if (uiState.editingJobId != finalJobId) {
-                    manageJobUseCase.deleteJob(uiState.editingJobId!!)
-                    manageJobUseCase.saveJob(job)
-                } else {
-                    manageJobUseCase.updateJob(job)
+                manageJobUseCase.updateJob(job)
+                val tracker = chipLevelRepo.getChipLevelInfo(finalJobId)
+                if (tracker != null && uiState.finalCost > 0 && tracker.finalCost != uiState.finalCost) {
+                    val updatedTracker = tracker.copy(finalCost = uiState.finalCost)
+                    chipLevelRepo.saveChipLevelInfo(updatedTracker)
+                    repository.uploadChipLevelInfo(updatedTracker)
                 }
                 repository.insertEvent(JobEventEntity(jobId = job.jobId, eventType = "NOTE", description = "Job details updated"))
             } else if (isQuickSave) {
@@ -881,9 +1106,22 @@ class JobViewModel @Inject constructor(
     }
 
     fun resetForm() {
-        viewModelScope.launch {
-            val nextId = repository.getNextJobId()
-            _jobFormUiState.update { JobFormUiState(jobIdInput = String.format("D-%05d", nextId), isQuickMode = false, originalPhoneWasBlank = false) }
+        // Clear editing/terminal/tracker flags immediately. Waiting for the next ID query
+        // left a previous delivered job's final-cost field read-only on a newly opened form.
+        _jobFormUiState.value = JobFormUiState(originalPhoneWasBlank = false)
+        viewModelScope.launch(dispatcher + coroutineExceptionHandler) {
+            try {
+                val nextId = repository.getNextJobId()
+                _jobFormUiState.update { state ->
+                    if (state.jobIdInput.isBlank() && !state.isEditing) {
+                        state.copy(jobIdInput = String.format("D-%05d", nextId))
+                    } else {
+                        state
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Error resetting form", e)
+            }
         }
     }
 
