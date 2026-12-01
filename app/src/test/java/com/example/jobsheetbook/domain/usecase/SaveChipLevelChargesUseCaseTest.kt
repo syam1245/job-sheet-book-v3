@@ -30,7 +30,11 @@ class SaveChipLevelChargesUseCaseTest {
         useCase = SaveChipLevelChargesUseCase(chipLevelRepo, jobRepository, manageJobUseCase)
     }
 
-    private fun mockJob(jobId: Long = 1L, finalCost: Int = 0): Job = Job(
+    private fun mockJob(
+        jobId: Long = 1L,
+        finalCost: Int = 0,
+        finalCostManualOverride: Boolean = false
+    ): Job = Job(
         jobId = jobId,
         customerPhone = "1234567890",
         customerName = "Test Customer",
@@ -48,12 +52,12 @@ class SaveChipLevelChargesUseCaseTest {
         jobTypes = emptyList(),
         dueDate = null,
         pendingReason = "",
-        estimatedCost = 0,
         finalCost = finalCost,
         lastModified = 1000L,
         isDeleted = false,
         displayJobId = null,
-        isArchived = false
+        isArchived = false,
+        finalCostManualOverride = finalCostManualOverride
     )
 
     @Test
@@ -202,5 +206,27 @@ class SaveChipLevelChargesUseCaseTest {
 
         // 6. workDone changed -> enabled
         assertTrue(isSaveDetailsEnabled(info, 1000, "TM-1", "New Work", 500, 1000))
+    }
+
+    @Test
+    fun `does not overwrite job finalCost when manual override is enabled`() = runTest {
+        val job = mockJob(finalCost = 3200, finalCostManualOverride = true)
+        coEvery { jobRepository.getJobById(1L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(1L) } returns null
+
+        useCase.execute(
+            jobId = 1L,
+            tmJobId = "TM-104",
+            workDone = "Power rail repair",
+            tmCost = 900,
+            finalCost = 2200
+        )
+
+        val infoSlot = slot<ChipLevelInfo>()
+        coVerify { chipLevelRepo.saveChipLevelInfo(capture(infoSlot)) }
+        assertEquals(2200, infoSlot.captured.finalCost)
+        coVerify { jobRepository.uploadChipLevelInfo(infoSlot.captured) }
+        coVerify { jobRepository.insertEvent(any()) }
+        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
     }
 }

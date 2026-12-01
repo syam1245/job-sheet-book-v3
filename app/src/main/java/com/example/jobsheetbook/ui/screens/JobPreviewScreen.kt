@@ -79,7 +79,7 @@ fun JobPreviewScreen(
         if (pending.jobId == jobId) {
             com.example.jobsheetbook.ui.screens.components.TransitionWarningDialog(
                 pendingTransition = pending,
-                displayJobId = job?.displayJobId ?: "",
+                displayJobId = job?.displayId ?: "",
                 onConfirm = { viewModel.confirmStatusTransition() },
                 onCancel = { viewModel.cancelStatusTransition() }
             )
@@ -215,15 +215,23 @@ fun JobPreviewScreen(
                     var tmJobId by remember { mutableStateOf("") }
                     var workDone by remember { mutableStateOf("") }
                     var tmCostStr by remember { mutableStateOf("") }
-                    var finalCostStr by remember(currentJob.finalCost, uiState.chipLevelInfo?.finalCost) {
-                        val cost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(currentJob.finalCost, uiState.chipLevelInfo?.finalCost)
+                    var finalCostStr by remember(currentJob.finalCost, uiState.chipLevelInfo?.finalCost, currentJob.finalCostManualOverride) {
+                        val cost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(
+                            currentJob.finalCost,
+                            uiState.chipLevelInfo?.finalCost,
+                            currentJob.finalCostManualOverride
+                        )
                         mutableStateOf(if (cost > 0) cost.toString() else "")
                     }
 
-                    val calculatedProfit = remember(tmCostStr, finalCostStr) {
-                        val final = finalCostStr.toIntOrNull() ?: 0
+                    val calculatedProfit = remember(tmCostStr, finalCostStr, currentJob.finalCost, currentJob.finalCostManualOverride) {
+                        val final = if (currentJob.finalCostManualOverride) {
+                            currentJob.finalCost
+                        } else {
+                            finalCostStr.toIntOrNull() ?: 0
+                        }
                         val tm = tmCostStr.toIntOrNull() ?: 0
-                        if (final > 0) final - tm else 0
+                        if (final > 0 || currentJob.finalCostManualOverride) final - tm else 0
                     }
 
                     LaunchedEffect(currentJob.jobId) {
@@ -310,11 +318,14 @@ fun JobPreviewScreen(
                                         value = finalCostStr,
                                         onValueChange = { finalCostStr = it.filter { char -> char.isDigit() } },
                                         label = { Text("Final Cost to Customer (₹)") },
+                                        supportingText = if (currentJob.finalCostManualOverride) {
+                                            { Text(stringResource(R.string.techmech_manual_override_active, currentJob.finalCost)) }
+                                        } else null,
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(12.dp)
                                     )
-                                    if (finalCostStr.isNotBlank()) {
+                                    if (finalCostStr.isNotBlank() || currentJob.finalCostManualOverride) {
                                         Text("Profit: ₹$calculatedProfit", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                     }
                                 }
@@ -431,12 +442,16 @@ fun JobPreviewScreen(
                         DetailRow("Target Due Date", dueText, valueColor = dueColor)
                     }
 
-                    if (currentJob.estimatedCost > 0) {
-                        DetailRow("Estimated Cost", "₹${currentJob.estimatedCost}")
-                    }
-                    val effectiveFinalCost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(currentJob.finalCost, uiState.chipLevelInfo?.finalCost)
-                    if (effectiveFinalCost > 0) {
-                        DetailRow("Final Cost", "₹$effectiveFinalCost")
+                    val effectiveFinalCost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(
+                        currentJob.finalCost,
+                        uiState.chipLevelInfo?.finalCost,
+                        currentJob.finalCostManualOverride
+                    )
+                    if (effectiveFinalCost > 0 || currentJob.finalCostManualOverride) {
+                        DetailRow(
+                            if (currentJob.finalCostManualOverride) "Final Cost (Manual)" else "Final Cost",
+                            "₹$effectiveFinalCost"
+                        )
                     }
                 }
 

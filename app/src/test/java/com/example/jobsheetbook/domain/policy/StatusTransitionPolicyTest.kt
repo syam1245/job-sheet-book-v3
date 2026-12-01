@@ -16,14 +16,19 @@ class StatusTransitionPolicyTest {
         policy = StatusTransitionPolicy()
     }
 
-    private fun mockJob(status: JobStatus, finalCost: Int = 100): Job {
+    private fun mockJob(
+        status: JobStatus,
+        finalCost: Int = 100,
+        finalCostManualOverride: Boolean = false
+    ): Job {
         return Job(
             jobId = 1L, customerPhone = "", customerName = "", createdAt = 0L, itemType = "",
             make = "", model = "", serialNumber = "", devicePassword = "", remarks = "",
             status = status, rawStatus = status.value, imagePaths = emptyList(),
             accessories = emptyMap(), jobTypes = emptyList(), dueDate = null,
-            pendingReason = "", estimatedCost = 0, finalCost = finalCost, lastModified = 0L,
-            isDeleted = false, displayJobId = null, isArchived = false
+            pendingReason = "", finalCost = finalCost, lastModified = 0L,
+            isDeleted = false, displayJobId = null, isArchived = false,
+            finalCostManualOverride = finalCostManualOverride
         )
     }
 
@@ -131,6 +136,15 @@ class StatusTransitionPolicyTest {
         val r4 = policy.evaluate(mockJob(JobStatus.READY, finalCost = 0), JobStatus.DELIVERED, null)
         assertTrue(r4 is TransitionResult.Warn)
         assertTrue((r4 as TransitionResult.Warn).reasons.contains(WarningReason.ZeroCost))
+
+        // manual override to 0 triggers ZeroCost even when tracker cost > 0
+        val r5 = policy.evaluate(
+            mockJob(JobStatus.READY, finalCost = 0, finalCostManualOverride = true),
+            JobStatus.DELIVERED,
+            1500
+        )
+        assertTrue(r5 is TransitionResult.Warn)
+        assertTrue((r5 as TransitionResult.Warn).reasons.contains(WarningReason.ZeroCost))
     }
 
     @Test

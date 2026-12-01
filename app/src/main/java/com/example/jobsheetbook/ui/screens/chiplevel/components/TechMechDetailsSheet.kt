@@ -18,12 +18,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.jobsheetbook.R
 import com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem
+import com.example.jobsheetbook.util.CostUtil
 import com.example.jobsheetbook.util.PhoneNormalizer
 import com.example.jobsheetbook.util.TechMechStatusUtil
 import java.text.SimpleDateFormat
@@ -45,12 +48,31 @@ fun TechMechDetailsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colorScheme = MaterialTheme.colorScheme
 
-    val initialFinalCost = if (item.info.finalCost > 0) item.info.finalCost else item.job.finalCost
-    var isEditing by remember { mutableStateOf(false) }
-    var tmJobId by remember { mutableStateOf(item.info.tmJobId) }
-    var workDone by remember { mutableStateOf(item.info.workDone) }
-    var tmCost by remember { mutableStateOf(if (item.info.tmCost > 0) item.info.tmCost.toString() else "") }
-    var finalCost by remember { mutableStateOf(if (initialFinalCost > 0) initialFinalCost.toString() else "") }
+    val initialFinalCost = if (item.info.finalCost > 0) {
+        item.info.finalCost
+    } else if (!item.job.finalCostManualOverride) {
+        item.job.finalCost
+    } else {
+        0
+    }
+    var isEditing by remember(item.job.jobId) { mutableStateOf(false) }
+    var tmJobId by remember(item.job.jobId) { mutableStateOf(item.info.tmJobId) }
+    var workDone by remember(item.job.jobId) { mutableStateOf(item.info.workDone) }
+    var tmCost by remember(item.job.jobId) { mutableStateOf(if (item.info.tmCost > 0) item.info.tmCost.toString() else "") }
+    var finalCost by remember(item.job.jobId) { mutableStateOf(if (initialFinalCost > 0) initialFinalCost.toString() else "") }
+
+    val resetDrafts: () -> Unit = {
+        tmJobId = item.info.tmJobId
+        workDone = item.info.workDone
+        tmCost = if (item.info.tmCost > 0) item.info.tmCost.toString() else ""
+        finalCost = if (initialFinalCost > 0) initialFinalCost.toString() else ""
+    }
+
+    LaunchedEffect(item) {
+        if (!isEditing) {
+            resetDrafts()
+        }
+    }
 
     val isChipLevel = item.job.status == com.example.jobsheetbook.domain.models.JobStatus.CHIP_LEVEL ||
             item.job.status == com.example.jobsheetbook.domain.models.JobStatus.SENT_OUT
@@ -220,7 +242,10 @@ fun TechMechDetailsSheet(
                                 onTmCostChange = { tmCost = it },
                                 finalCost = finalCost,
                                 onFinalCostChange = { finalCost = it },
-                                onCancel = { isEditing = false },
+                                onCancel = {
+                                    resetDrafts()
+                                    isEditing = false
+                                },
                                 onSave = {
                                     onSaveDetails(tmJobId, tmCost.toIntOrNull() ?: 0, finalCost.toIntOrNull() ?: 0, workDone)
                                     isEditing = false
@@ -229,7 +254,10 @@ fun TechMechDetailsSheet(
                         } else {
                             TechMechInfoView(
                                 item = item,
-                                onEditClick = { isEditing = true }
+                                onEditClick = {
+                                    resetDrafts()
+                                    isEditing = true
+                                }
                             )
                         }
                     } // End of Column
@@ -261,7 +289,7 @@ private fun TechMechEditForm(
             workDone != item.info.workDone ||
             currentTmCost != item.info.tmCost ||
             currentFinalCost != item.info.finalCost
-    val isFinalCostMismatch = currentFinalCost != item.job.finalCost
+    val isFinalCostMismatch = !item.job.finalCostManualOverride && currentFinalCost != item.job.finalCost
     val isSaveEnabled = isFieldChanged || isFinalCostMismatch
 
     Column(
@@ -305,6 +333,9 @@ private fun TechMechEditForm(
                 onValueChange = { onFinalCostChange(it.filter { c -> c.isDigit() }) },
                 label = { Text("Final Cost (₹)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                supportingText = if (item.job.finalCostManualOverride) {
+                    { Text(stringResource(R.string.techmech_manual_override_active, item.job.finalCost)) }
+                } else null,
                 modifier = Modifier.weight(1f),
                 colors = fieldColors
             )
@@ -364,8 +395,16 @@ private fun TechMechInfoView(
             color = colorScheme.onSurfaceVariant
         )
 
-        val effectiveFinalCost = if (item.info.finalCost > 0) item.info.finalCost else item.job.finalCost
-        val effectiveProfit = if (effectiveFinalCost > 0) effectiveFinalCost - item.info.tmCost else 0
+        val effectiveFinalCost = CostUtil.resolveFinalCost(
+            jobFinalCost = item.job.finalCost,
+            trackerFinalCost = item.info.finalCost,
+            isManualOverride = item.job.finalCostManualOverride
+        )
+        val effectiveProfit = if (effectiveFinalCost > 0 || item.job.finalCostManualOverride) {
+            effectiveFinalCost - item.info.tmCost
+        } else {
+            0
+        }
 
         Spacer(Modifier.height(16.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -379,9 +418,13 @@ private fun TechMechInfoView(
                 )
             }
             Column {
-                Text("Final Cost", fontSize = 11.sp, color = colorScheme.outline)
                 Text(
-                    if (effectiveFinalCost > 0) "₹$effectiveFinalCost" else "—",
+                    if (item.job.finalCostManualOverride) "Final Cost (Manual)" else "Final Cost",
+                    fontSize = 11.sp,
+                    color = colorScheme.outline
+                )
+                Text(
+                    if (effectiveFinalCost > 0 || item.job.finalCostManualOverride) "₹$effectiveFinalCost" else "—",
                     fontSize = 16.sp,
                     color = colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
@@ -390,9 +433,9 @@ private fun TechMechInfoView(
             Column(horizontalAlignment = Alignment.End) {
                 Text("Profit", fontSize = 11.sp, color = colorScheme.outline)
                 Text(
-                    if (effectiveProfit > 0) "₹$effectiveProfit" else "—",
+                    if (effectiveProfit != 0) "₹$effectiveProfit" else "—",
                     fontSize = 16.sp,
-                    color = BackInGreen,
+                    color = if (effectiveProfit < 0) OverdueRed else BackInGreen,
                     fontWeight = FontWeight.Bold
                 )
             }

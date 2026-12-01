@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.jobsheetbook.domain.models.JobStatus
 import com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem
+import com.example.jobsheetbook.util.CostUtil
 import com.example.jobsheetbook.util.FollowUpState
 import com.example.jobsheetbook.util.TechMechStatusUtil
 
@@ -56,8 +57,16 @@ fun TechMechCard(
         else                                           -> AwaitingGray
     }
 
-    val effectiveFinalCost = if (item.info.finalCost > 0) item.info.finalCost else item.job.finalCost
-    val profit = if (effectiveFinalCost > 0) effectiveFinalCost - item.info.tmCost else 0
+    val effectiveFinalCost = CostUtil.resolveFinalCost(
+        jobFinalCost = item.job.finalCost,
+        trackerFinalCost = item.info.finalCost,
+        isManualOverride = item.job.finalCostManualOverride
+    )
+    val profit = if (effectiveFinalCost > 0 || item.job.finalCostManualOverride) {
+        effectiveFinalCost - item.info.tmCost
+    } else {
+        0
+    }
 
     Card(
         modifier = Modifier

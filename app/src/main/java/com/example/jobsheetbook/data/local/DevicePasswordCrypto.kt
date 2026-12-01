@@ -15,6 +15,7 @@ object DevicePasswordCrypto {
     private const val PREFIX = "enc:v1:"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val TAG_LENGTH_BITS = 128
+    private val keyLock = Any()
 
     fun encrypt(value: String): String {
         if (value.isEmpty() || isEncrypted(value)) return value
@@ -50,11 +51,11 @@ object DevicePasswordCrypto {
         return decoded.size >= 12 + TAG_LENGTH_BITS / 8
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(): SecretKey = synchronized(keyLock) {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
 
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(
                 KeyGenParameterSpec.Builder(
                     KEY_ALIAS,

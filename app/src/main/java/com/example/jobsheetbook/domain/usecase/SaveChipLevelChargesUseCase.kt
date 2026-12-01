@@ -40,7 +40,7 @@ class SaveChipLevelChargesUseCase @Inject constructor(
         )
 
         val job = jobRepository.getJobById(jobId)
-        if (job != null && finalCost > 0 && job.finalCost != finalCost) {
+        if (job != null && !job.finalCostManualOverride && finalCost > 0 && job.finalCost != finalCost) {
             manageJobUseCase.updateJob(job.copy(finalCost = finalCost))
         }
     }

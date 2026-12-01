@@ -25,6 +25,8 @@ class StatusUtilTest {
         assertEquals(StatusWaiting, StatusUtil.getStatusColor("Pending"))
         assertEquals(StatusDelivered, StatusUtil.getStatusColor("Delivered"))
         assertEquals(StatusReturned, StatusUtil.getStatusColor("Return"))
+        assertEquals(Color(0xFF3B82F6), StatusUtil.getStatusColor("In Progress"))
+        assertEquals(Color(0xFF3B82F6), StatusUtil.getStatusColor("In-Progress"))
         
         // Default case
         assertEquals(StatusReceived, StatusUtil.getStatusColor("Unknown Status"))

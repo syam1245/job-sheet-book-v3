@@ -128,7 +128,6 @@ class SerializationSafetyTest {
             jobTypes = listOf("Hardware"),
             dueDate = 9000L,
             pendingReason = "Waiting for screen",
-            estimatedCost = 5000,
             finalCost = 4500,
             lastModified = 11000L,
             isDeleted = false,
@@ -142,8 +141,9 @@ class SerializationSafetyTest {
             "jobId", "customerPhone", "customerName", "createdAt", "itemType",
             "make", "model", "serialNumber", "devicePassword", "remarks",
             "status", "imagePaths", "accessories", "priority", "jobTypes",
-            "dueDate", "pendingReason", "estimatedCost", "finalCost",
-            "lastModified", "isDeleted", "displayJobId", "isArchived", "lineItems"
+            "dueDate", "pendingReason", "finalCost",
+            "lastModified", "isDeleted", "displayJobId", "isArchived", "lineItems",
+            "finalCostManualOverride"
         )
         assertEquals(expectedKeys, jsonObject.keySet())
 
@@ -223,7 +223,6 @@ class SerializationSafetyTest {
             jobTypes = emptyList(),
             dueDate = null,
             pendingReason = "",
-            estimatedCost = 5500,
             finalCost = 5500,
             lastModified = 2000L,
             isDeleted = false,
@@ -268,6 +267,24 @@ class SerializationSafetyTest {
         )
         val entity3 = JobEntity.fromMap(mapWithMalformedElements)
         assertEquals(emptyList<com.example.jobsheetbook.domain.models.LineItem>(), entity3.lineItems)
+        assertEquals(false, entity1.finalCostManualOverride)
+
+        val overriddenEntity = JobEntity(
+            jobId = 5L,
+            customerPhone = "1234567890",
+            customerName = "Manual",
+            itemType = "Laptop",
+            make = "HP",
+            model = "Envy",
+            serialNumber = "",
+            devicePassword = "",
+            remarks = "",
+            finalCost = 2400,
+            finalCostManualOverride = true
+        )
+        val roundTripped = JobEntity.fromMap(overriddenEntity.toMap())
+        assertTrue(roundTripped.finalCostManualOverride)
+        assertEquals(2400, roundTripped.finalCost)
     }
 
     @Test

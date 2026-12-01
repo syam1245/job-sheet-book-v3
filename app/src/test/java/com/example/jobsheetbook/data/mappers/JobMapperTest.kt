@@ -1,11 +1,35 @@
 package com.example.jobsheetbook.data.mappers
 
+import com.example.jobsheetbook.data.local.DevicePasswordCrypto
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.domain.models.JobStatus
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Test
 
 class JobMapperTest {
+
+    @Before
+    fun setup() {
+        mockkObject(DevicePasswordCrypto)
+        every { DevicePasswordCrypto.encrypt(any()) } answers {
+            val raw = firstArg<String>()
+            if (raw.isEmpty() || raw.startsWith("enc:v1:")) raw else "enc:v1:$raw"
+        }
+        every { DevicePasswordCrypto.decrypt(any()) } answers {
+            val stored = firstArg<String>()
+            if (stored.startsWith("enc:v1:")) stored.removePrefix("enc:v1:") else stored
+        }
+    }
+
+    @After
+    fun tearDown() {
+        unmockkObject(DevicePasswordCrypto)
+    }
 
     @Test
     fun `toDomain maps basic fields correctly`() {
@@ -26,7 +50,6 @@ class JobMapperTest {
             jobTypes = listOf("HW Repair"),
             dueDate = 2000L,
             pendingReason = "Waiting for parts",
-            estimatedCost = 5000,
             finalCost = 0,
             lastModified = 1500L,
             isDeleted = false,
@@ -102,7 +125,6 @@ class JobMapperTest {
             jobTypes = emptyList(),
             dueDate = null,
             pendingReason = "",
-            estimatedCost = 0,
             finalCost = 1000,
             lastModified = 1500L,
             isDeleted = false,

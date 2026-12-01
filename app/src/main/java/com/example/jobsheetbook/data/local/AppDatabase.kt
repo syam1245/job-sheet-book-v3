@@ -17,7 +17,7 @@ import com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity
 
 @Database(
     entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class, JobDeletionEntity::class, JobIdSequenceEntity::class],
-    version = 13,
+    version = 15,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -224,6 +224,66 @@ abstract class AppDatabase : RoomDatabase() {
                         arrayOf(DevicePasswordCrypto.encrypt(password), jobId)
                     )
                 }
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE jobs ADD COLUMN finalCostManualOverride INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE `jobs_new` (
+                        `jobId` INTEGER NOT NULL,
+                        `customerPhone` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `itemType` TEXT NOT NULL,
+                        `make` TEXT NOT NULL,
+                        `model` TEXT NOT NULL,
+                        `serialNumber` TEXT NOT NULL,
+                        `devicePassword` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `imagePaths` TEXT NOT NULL,
+                        `accessories` TEXT NOT NULL,
+                        `priority` TEXT NOT NULL,
+                        `jobTypes` TEXT NOT NULL,
+                        `dueDate` INTEGER,
+                        `pendingReason` TEXT NOT NULL,
+                        `finalCost` INTEGER NOT NULL,
+                        `lastModified` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `displayJobId` TEXT,
+                        `isArchived` INTEGER NOT NULL,
+                        `lineItems` TEXT NOT NULL DEFAULT '[]',
+                        `finalCostManualOverride` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`jobId`)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO `jobs_new` (
+                        `jobId`, `customerPhone`, `customerName`, `createdAt`, `itemType`, `make`, `model`,
+                        `serialNumber`, `devicePassword`, `remarks`, `status`, `imagePaths`, `accessories`,
+                        `priority`, `jobTypes`, `dueDate`, `pendingReason`, `finalCost`, `lastModified`,
+                        `isDeleted`, `displayJobId`, `isArchived`, `lineItems`, `finalCostManualOverride`
+                    )
+                    SELECT
+                        `jobId`, `customerPhone`, `customerName`, `createdAt`, `itemType`, `make`, `model`,
+                        `serialNumber`, `devicePassword`, `remarks`, `status`, `imagePaths`, `accessories`,
+                        `priority`, `jobTypes`, `dueDate`, `pendingReason`, `finalCost`, `lastModified`,
+                        `isDeleted`, `displayJobId`, `isArchived`, `lineItems`, `finalCostManualOverride`
+                    FROM `jobs`
+                """.trimIndent())
+                db.execSQL("DROP TABLE `jobs`")
+                db.execSQL("ALTER TABLE `jobs_new` RENAME TO `jobs`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_customerPhone` ON `jobs` (`customerPhone`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_isArchived_status_createdAt` ON `jobs` (`isDeleted`, `isArchived`, `status`, `createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_dueDate` ON `jobs` (`isDeleted`, `dueDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_lastModified` ON `jobs` (`lastModified`)")
             }
         }
     }

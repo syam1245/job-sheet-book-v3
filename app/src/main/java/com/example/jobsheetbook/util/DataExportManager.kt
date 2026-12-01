@@ -81,7 +81,7 @@ class DataExportManager @Inject constructor(
                 val chipInfo = chipLevelData[job.jobId]
                 val tmStatus = TechMechStatusUtil.getOutcomeLabel(job.status)
                 val tmCost = chipInfo?.tmCost ?: 0
-                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
                 val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(job.createdAt))
                 sb.appendLine("${job.jobId},${csvText(job.displayId)},${csvText(job.customerName)},${csvText(job.make)},${csvText(job.model)},${csvText(job.status)},${csvText(job.remarks)},$dateStr,${csvText(tmStatus)},$tmCost,$finalCost")
             }
@@ -92,26 +92,28 @@ class DataExportManager @Inject constructor(
 
     suspend fun exportCustomerList(scope: CustomerScope, format: ExportFormat): File = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val allDbJobs = jobDao.getAllJobsList()
-        
-        // Group by phone number
-        val customersMap = allDbJobs.groupBy { it.customerPhone }
-        
-        val customerList = customersMap.mapNotNull { (phone, customerJobs) ->
-            val hasActiveJob = customerJobs.any { !it.isDeleted && !it.isArchived && !it.status.equals("Delivered", ignoreCase = true) && !it.status.equals("Return", ignoreCase = true) }
-            if (scope == CustomerScope.ACTIVE_ONLY && !hasActiveJob) return@mapNotNull null
-            
-            val validJobs = if (scope == CustomerScope.ACTIVE_ONLY) {
-                customerJobs.filter {
-                    !it.isDeleted && !it.isArchived &&
-                        !it.status.equals("Delivered", ignoreCase = true) &&
-                        !it.status.equals("Return", ignoreCase = true)
-                }
-            } else {
-                customerJobs
-            }.sortedBy { it.createdAt }
+        val scopedJobs = if (scope == CustomerScope.ACTIVE_ONLY) {
+            allDbJobs.filter {
+                !it.isDeleted && !it.isArchived &&
+                    !it.status.equals("Delivered", ignoreCase = true) &&
+                    !it.status.equals("Return", ignoreCase = true)
+            }
+        } else {
+            allDbJobs.filter { !it.isDeleted }
+        }
+
+        // Group by phone number when present; keep each blank-phone walk-in job distinct.
+        val customersMap = scopedJobs.groupBy { job ->
+            if (job.customerPhone.isNotBlank()) "phone:${job.customerPhone}" else "walkin:${job.jobId}"
+        }
+
+        val customerList = customersMap.mapNotNull { (_, customerJobs) ->
+            val validJobs = customerJobs.sortedBy { it.createdAt }
             if (validJobs.isEmpty()) return@mapNotNull null
 
+            val latestJob = validJobs.last()
             val name = validJobs.maxByOrNull { it.createdAt }?.customerName ?: ""
+            val phone = latestJob.customerPhone
             val devices = validJobs.map { "${it.make} ${it.model}" }.distinct()
             val firstVisit = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(validJobs.minOf { it.createdAt }))
             val lastVisit = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(validJobs.maxOf { it.createdAt }))
@@ -119,8 +121,8 @@ class DataExportManager @Inject constructor(
             mapOf(
                 "name" to name,
                 "phone" to phone,
-                "device_brand" to validJobs.last().make,
-                "device_model" to validJobs.last().model,
+                "device_brand" to latestJob.make,
+                "device_model" to latestJob.model,
                 "devices" to devices,
                 "first_visit" to firstVisit,
                 "last_visit" to lastVisit,

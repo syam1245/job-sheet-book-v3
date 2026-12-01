@@ -49,9 +49,10 @@ fun ChipLevelTrackerScreen(
     val enquiryState by viewModel.techMechEnquiryState.collectAsState()
     val enquiryLabels = rememberTechMechEnquiryLabels()
 
-    var selectedJobForDetails by remember { mutableStateOf<ChipLevelJobItem?>(null) }
-    var showSearch by remember { mutableStateOf(false) }
-
+    var selectedJobIdForDetails by remember { mutableStateOf<Long?>(null) }
+    val selectedJobForDetails = selectedJobIdForDetails?.let { id ->
+        jobs.firstOrNull { it.job.jobId == id }
+    }
     val colorScheme = MaterialTheme.colorScheme
 
     Scaffold(
@@ -92,13 +93,6 @@ fun ChipLevelTrackerScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { showSearch = !showSearch }) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = "Search",
-                                tint = colorScheme.onSurfaceVariant
-                            )
-                        }
                         val context = LocalContext.current
                         val coroutineScope = rememberCoroutineScope()
                         IconButton(onClick = {
@@ -160,46 +154,44 @@ fun ChipLevelTrackerScreen(
 
             // ── Search Bar ──
             item {
-                if (showSearch) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = viewModel::onSearchQueryChange,
-                            modifier = Modifier.weight(1f).height(50.dp),
-                            placeholder = {
-                                Text(
-                                    "Search jobs...",
-                                    fontSize = 13.sp,
-                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            singleLine = true,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = colorScheme.surfaceVariant,
-                                unfocusedContainerColor = colorScheme.surfaceVariant,
-                                focusedBorderColor = colorScheme.primary,
-                                unfocusedBorderColor = colorScheme.outlineVariant,
-                                focusedTextColor = colorScheme.onSurface,
-                                unfocusedTextColor = colorScheme.onSurface
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = viewModel::onSearchQueryChange,
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        placeholder = {
+                            Text(
+                                "Search jobs...",
+                                fontSize = 13.sp,
+                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                             )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colorScheme.surfaceVariant,
+                            unfocusedContainerColor = colorScheme.surfaceVariant,
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colorScheme.outlineVariant,
+                            focusedTextColor = colorScheme.onSurface,
+                            unfocusedTextColor = colorScheme.onSurface
                         )
-                    }
-                    Spacer(Modifier.height(8.dp))
+                    )
                 }
+                Spacer(Modifier.height(8.dp))
             }
 
             // ── Job Cards ──
@@ -221,7 +213,7 @@ fun ChipLevelTrackerScreen(
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         TechMechCard(
                             item = item,
-                            onClick = { selectedJobForDetails = item },
+                            onClick = { selectedJobIdForDetails = item.job.jobId },
                             onLongClick = { viewModel.onJobCardLongClick(item.job, enquiryLabels) }
                         )
                     }
@@ -234,7 +226,7 @@ fun ChipLevelTrackerScreen(
     selectedJobForDetails?.let { item ->
         TechMechDetailsSheet(
             item = item,
-            onDismiss = { selectedJobForDetails = null },
+            onDismiss = { selectedJobIdForDetails = null },
             onSaveDetails = { tmJobId, tmCost, finalCost, workDone ->
                 viewModel.saveChipLevelDetails(item.job.jobId, tmJobId, tmCost, finalCost, workDone)
             }

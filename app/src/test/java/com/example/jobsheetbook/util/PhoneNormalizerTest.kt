@@ -110,4 +110,13 @@ class PhoneNormalizerTest {
         assertNull(PhoneNormalizer.toWhatsAppDigits(garbage))
         assertNull(PhoneNormalizer.toDialNumber(garbage))
     }
+
+    @Test
+    fun `normalizeSearchQuery preserves bare 11 and 12 digit numbers while normalizing formatted phones`() {
+        assertEquals("01234567890", PhoneNormalizer.normalizeSearchQuery("01234567890"))
+        assertEquals("910123456789", PhoneNormalizer.normalizeSearchQuery("910123456789"))
+        assertEquals("9020448019", PhoneNormalizer.normalizeSearchQuery("+91 90204 48019"))
+        assertEquals("9020448019", PhoneNormalizer.normalizeSearchQuery("90204 48019"))
+        assertEquals("9020448019", PhoneNormalizer.normalizeSearchQuery("+919020448019"))
+    }
 }

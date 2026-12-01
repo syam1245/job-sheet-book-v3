@@ -63,8 +63,6 @@ data class JobEntity(
     val pendingReason: String = "",
     
     // Cost tracking
-    @SerializedName("estimatedCost")
-    val estimatedCost: Int = 0,
     @SerializedName("finalCost")
     val finalCost: Int = 0,
     
@@ -84,7 +82,11 @@ data class JobEntity(
 
     @androidx.room.ColumnInfo(defaultValue = "[]")
     @SerializedName("lineItems")
-    val lineItems: List<LineItem> = emptyList()
+    val lineItems: List<LineItem> = emptyList(),
+
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    @SerializedName("finalCostManualOverride")
+    val finalCostManualOverride: Boolean = false
 ) {
     val displayId: String
         get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format("D-%05d", jobId)
@@ -107,12 +109,12 @@ data class JobEntity(
             "jobTypes" to jobTypes,
             "dueDate" to dueDate,
             "pendingReason" to pendingReason,
-            "estimatedCost" to estimatedCost,
             "finalCost" to finalCost,
             "lastModified" to lastModified,
             "isDeleted" to isDeleted,
             "displayJobId" to displayJobId,
             "isArchived" to isArchived,
+            "finalCostManualOverride" to finalCostManualOverride,
             "lineItems" to lineItems.map { item ->
                 mapOf(
                     "catalogId" to item.catalogId,
@@ -147,13 +149,13 @@ data class JobEntity(
                 jobTypes = (map["jobTypes"] as? List<String>) ?: emptyList(),
                 dueDate = (map["dueDate"] as? Number)?.toLong(),
                 pendingReason = (map["pendingReason"] as? String) ?: "",
-                estimatedCost = (map["estimatedCost"] as? Number)?.toInt() ?: 0,
                 finalCost = (map["finalCost"] as? Number)?.toInt() ?: 0,
                 lastModified = (map["lastModified"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 isDeleted = (map["isDeleted"] as? Boolean) ?: false,
                 displayJobId = map["displayJobId"] as? String,
                 isArchived = (map["isArchived"] as? Boolean) ?: false,
-                lineItems = parseLineItems(map["lineItems"])
+                lineItems = parseLineItems(map["lineItems"]),
+                finalCostManualOverride = (map["finalCostManualOverride"] as? Boolean) ?: false
             )
         }
 

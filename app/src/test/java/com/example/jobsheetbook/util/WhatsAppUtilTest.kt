@@ -203,4 +203,37 @@ class WhatsAppUtilTest {
         assertFalse(msg.contains("Complaint:"))
         assertFalse(msg.contains("Regards,"))
     }
+
+    @Test
+    fun `generateStatusMessage treats legacy In Progress and In-Progress like Work in-progress`() {
+        val canonical = WhatsAppUtil.generateStatusMessage(
+            customerName = "Rahul",
+            itemType = "Laptop",
+            jobId = "D-10006",
+            status = "Work in-progress",
+            make = "Dell",
+            model = "XPS",
+            remarks = "No power"
+        )
+        val inProgress = WhatsAppUtil.generateStatusMessage(
+            customerName = "Rahul",
+            itemType = "Laptop",
+            jobId = "D-10006",
+            status = "In Progress",
+            make = "Dell",
+            model = "XPS",
+            remarks = "No power"
+        )
+        val hyphenated = WhatsAppUtil.generateStatusMessage(
+            customerName = "Rahul",
+            itemType = "Laptop",
+            jobId = "D-10006",
+            status = "In-Progress",
+            make = "Dell",
+            model = "XPS",
+            remarks = "No power"
+        )
+        assertEquals(canonical, inProgress)
+        assertEquals(canonical, hyphenated)
+    }
 }

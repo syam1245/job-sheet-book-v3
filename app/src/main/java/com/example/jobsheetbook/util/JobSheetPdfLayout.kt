@@ -90,8 +90,10 @@ internal object JobSheetPdfLayout {
             canvas.drawText("Admin Info Solution, Haripad", LEFT_MARGIN, 72f, paint)
             paint.color = Color.BLACK
             paint.strokeWidth = 1f
-            canvas.drawLine(LEFT_MARGIN, 82f, RIGHT_MARGIN, 82f, paint)
-            QRCodeGenerator.generate("JOBSHEET_${job.jobId}", 100)?.let { bitmap ->
+            val qrBitmap = QRCodeGenerator.generate("JOBSHEET_${job.jobId}", 100)
+            val ruleEndX = if (qrBitmap != null) 430f else RIGHT_MARGIN
+            canvas.drawLine(LEFT_MARGIN, 82f, ruleEndX, 82f, paint)
+            qrBitmap?.let { bitmap ->
                 canvas.drawBitmap(bitmap, 445f, 40f, paint)
             }
             y = 96f
@@ -138,7 +140,8 @@ internal object JobSheetPdfLayout {
         fun drawField(label: String, value: String) {
             paint.textSize = 12f
             paint.isFakeBoldText = false
-            val lines = wrap(value.ifBlank { "—" }, 405f)
+            val maxWidth = if (pageNumber == 1 && y < 145f) 295f else 405f
+            val lines = wrap(value.ifBlank { "—" }, maxWidth)
             lines.forEachIndexed { index, line ->
                 ensureSpace(LINE_HEIGHT)
                 paint.color = Color.BLACK

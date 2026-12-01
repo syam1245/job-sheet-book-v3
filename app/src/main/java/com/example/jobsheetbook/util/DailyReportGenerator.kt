@@ -55,7 +55,7 @@ class DailyReportGenerator {
                 sb.appendLine("Issue: ${job.remarks}")
                 sb.appendLine("Status: ${job.status}")
                 val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
-                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
                 if (finalCost > 0) {
                     sb.appendLine("Final Cost: ₹$finalCost")
                 }
@@ -75,7 +75,7 @@ class DailyReportGenerator {
                 sb.appendLine("${job.itemType}: ${job.make} ${job.model}")
                 sb.appendLine("Issue: ${job.remarks}")
                 val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
-                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
                 if (finalCost > 0) {
                     sb.appendLine("Final Cost: ₹$finalCost")
                 }
@@ -94,7 +94,7 @@ class DailyReportGenerator {
                 sb.appendLine("#$displayId | ${job.customerName}")
                 sb.appendLine("${job.itemType}: ${job.make} ${job.model}")
                 val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
-                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
                 if (finalCost > 0) {
                     sb.appendLine("Final Cost: ₹$finalCost")
                 }
@@ -111,7 +111,7 @@ class DailyReportGenerator {
             for (job in jobsChipLevel) {
                 val displayId = job.displayId
                 val chipLevelInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
-                val tmJobId = chipLevelInfo?.tmJobId ?: "--"
+                val tmJobId = chipLevelInfo?.tmJobId?.ifBlank { "--" } ?: "--"
                 val tmCost = chipLevelInfo?.tmCost ?: 0
                 val tmStatus = TechMechStatusUtil.getOutcomeLabel(job.status)
                 
@@ -183,8 +183,8 @@ class DailyReportGenerator {
                     else -> "—"
                 }
 
-                // Resolve Final Cost: job finalCost > chip-level finalCost > 0
-                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost)
+                // Resolve Final Cost: manual override > chip-level finalCost > job finalCost > 0
+                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
                 totalRevenue += finalCost
 
                 sb.appendLine()

@@ -161,6 +161,7 @@ fun CameraScreen(
             contentAlignment = Alignment.Center
         ) {
             // Premium Shutter Button
+            var isCapturing by remember { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .size(80.dp)
@@ -168,14 +169,18 @@ fun CameraScreen(
                     .background(Color.White.copy(alpha = 0.2f))
                     .padding(8.dp)
                     .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable {
+                    .background(if (isCapturing) Color.White.copy(alpha = 0.6f) else Color.White)
+                    .clickable(enabled = !isCapturing) {
+                        isCapturing = true
                         takePhoto(
                             imageCapture = imageCapture,
                             context = context,
                             executor = ContextCompat.getMainExecutor(context),
                             onImageCaptured = onImageCaptured,
-                            onError = onError
+                            onError = { exc ->
+                                isCapturing = false
+                                onError(exc)
+                            }
                         )
                     },
                 contentAlignment = Alignment.Center

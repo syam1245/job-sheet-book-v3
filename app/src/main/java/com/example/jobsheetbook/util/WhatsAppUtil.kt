@@ -2,6 +2,7 @@ package com.example.jobsheetbook.util
 
 import android.net.Uri
 import com.example.jobsheetbook.domain.models.Job
+import com.example.jobsheetbook.domain.models.JobStatus
 
 object WhatsAppUtil {
     private const val SHOP_NAME = "Admin Info Solution, Haripad"
@@ -107,26 +108,26 @@ object WhatsAppUtil {
 
         val deviceShort = "your $deviceDisplayName ($jobId)"
 
-        val messageBody = when (status) {
-            "Received" -> 
+        val messageBody = when (JobStatus.fromString(status)) {
+            JobStatus.RECEIVED -> 
                 "we have successfully received $deviceShort at Admin Info Solution. We will begin the diagnostic process shortly and keep you updated."
-            "Work in-progress" -> 
+            JobStatus.IN_PROGRESS -> 
                 "we are currently working on $deviceShort. We will inform you about the progress very soon."
-            "Sent Out", "Chip-Level" -> 
+            JobStatus.SENT_OUT, JobStatus.CHIP_LEVEL -> 
                 "we have sent out $deviceShort for Chip-Level service. We will keep you updated on the progress."
-            "Returned - Awaiting Delivery" -> 
+            JobStatus.RETURNED_AWAITING_DELIVERY -> 
                 "your $deviceShort has been received back from Chip-Level service and is awaiting final inspection and delivery."
-            "Pending" -> {
+            JobStatus.PENDING -> {
                 val reason = if (pendingReason.isNotBlank()) "\nReason: $pendingReason." else ""
                 "repair for $deviceShort is currently on hold. We will resume the work as soon as possible.$reason"
             }
-            "Ready" -> 
+            JobStatus.READY -> 
                 "Great news! $deviceShort is now ready for pickup. Please visit our shop to collect it at your convenience."
-            "Delivered" -> 
+            JobStatus.DELIVERED -> 
                 "$deviceShort has been delivered successfully. Thank you for choosing Admin Info Solution! We hope you are satisfied with our service."
-            "Return" -> 
+            JobStatus.RETURN -> 
                 "$deviceShort is being returned unrepaired. Please visit our shop to collect the device."
-            else -> 
+            JobStatus.UNKNOWN -> 
                 "the status of $deviceShort has been updated to '$status'. Please contact us for more details."
         }
 

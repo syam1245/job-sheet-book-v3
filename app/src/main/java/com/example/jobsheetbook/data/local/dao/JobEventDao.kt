@@ -71,6 +71,8 @@ interface JobEventDao {
 
     suspend fun getLastStatusChangeEvents(jobIds: List<Long>): List<JobEventEntity> {
         if (jobIds.isEmpty()) return emptyList()
-        return getLastStatusChangeEventsInternal(jobIds)
+        return jobIds.chunked(450).flatMap { chunk ->
+            getLastStatusChangeEventsInternal(chunk)
+        }
     }
 }

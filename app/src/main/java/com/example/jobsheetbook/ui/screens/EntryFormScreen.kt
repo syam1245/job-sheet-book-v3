@@ -98,32 +98,20 @@ fun EntryFormScreen(
     val jobTypes = uiState.jobTypes
     val dueDate = uiState.dueDate
     val pendingReason = uiState.pendingReason
-    val estimatedCost = uiState.estimatedCost
     val finalCost = uiState.finalCost
     val createdAtInput = uiState.createdAtInput
 
     val capturedImages = uiState.capturedImageUris
     val isDark = MaterialTheme.colorScheme.background == com.example.jobsheetbook.ui.theme.DeepNavy
 
-    // Make selection state (chips)
-    var selectedBrand by remember(itemType) { mutableStateOf<String?>(null) }
-    var showCustomBrand by remember(itemType) { mutableStateOf(false) }
+    // Make selection state (chips) stored in ViewModel so it survives Camera navigation & config changes
+    val selectedBrand = uiState.selectedBrand
+    val showCustomBrand = uiState.showCustomBrand
 
     var showAddBottomSheet by remember { mutableStateOf(false) }
     var showCustomItemDialog by remember { mutableStateOf(false) }
     var variantPickerItem by remember { mutableStateOf<CatalogItem?>(null) }
     var focusLineItemIndex by remember { mutableStateOf<Int?>(null) }
-
-    val editingJobId = uiState.editingJobId
-    val preselectedBrand = uiState.preselectedBrand
-
-    // When editing, restore the UI state for brands
-    LaunchedEffect(editingJobId, preselectedBrand) {
-        if (isEditing) {
-            selectedBrand = preselectedBrand
-            showCustomBrand = preselectedBrand == "Others"
-        }
-    }
 
     val isFormValid = viewModel.isFormValid(uiState)
 
@@ -171,7 +159,7 @@ fun EntryFormScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                        enabled = isFormValid,
+                        enabled = isFormValid && !uiState.isSaving,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -315,7 +303,24 @@ fun EntryFormScreen(
             ) {
                 if (isEditing) {
                     var showCreationDatePicker by remember { mutableStateOf(false) }
-                    val creationDatePickerState = rememberDatePickerState(initialSelectedDateMillis = createdAtInput)
+                    val creationDatePickerState = rememberDatePickerState(
+                        initialSelectedDateMillis = createdAtInput?.let { com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it) }
+                    )
+                    LaunchedEffect(showCreationDatePicker) {
+                        if (showCreationDatePicker) {
+                            creationDatePickerState.selectedDateMillis = createdAtInput?.let {
+                                com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it)
+                            }
+                        }
+                    }
+                    val creationInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    LaunchedEffect(creationInteractionSource) {
+                        creationInteractionSource.interactions.collect { interaction ->
+                            if (interaction is androidx.compose.foundation.interaction.PressInteraction.Release) {
+                                showCreationDatePicker = true
+                            }
+                        }
+                    }
                     
                     val creationDateText = remember(createdAtInput) {
                         if (createdAtInput == null) "" else {
@@ -333,7 +338,8 @@ fun EntryFormScreen(
                                 Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = if (isDark) DateTimeDark else DateTimeLight)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().clickable { showCreationDatePicker = true },
+                        interactionSource = creationInteractionSource,
+                        modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         colors = premiumTextFieldColors(if (isDark) DateTimeDark else DateTimeLight)
                     )
@@ -343,7 +349,11 @@ fun EntryFormScreen(
                             onDismissRequest = { showCreationDatePicker = false },
                             confirmButton = {
                                 TextButton(onClick = {
-                                    creationDatePickerState.selectedDateMillis?.let { viewModel.onCreatedAtChange(it) }
+                                    creationDatePickerState.selectedDateMillis?.let {
+                                        viewModel.onCreatedAtChange(
+                                            com.example.jobsheetbook.util.DatePickerUtil.utcPickerMillisToLocalMidnight(it)
+                                        )
+                                    }
                                     showCreationDatePicker = false
                                 }) { Text("OK") }
                             },
@@ -381,7 +391,24 @@ fun EntryFormScreen(
                 Spacer(Modifier.height(16.dp))
 
                 var showDatePicker by remember { mutableStateOf(false) }
-                val datePickerState = rememberDatePickerState()
+                val datePickerState = rememberDatePickerState(
+                    initialSelectedDateMillis = dueDate?.let { com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it) }
+                )
+                LaunchedEffect(showDatePicker) {
+                    if (showDatePicker) {
+                        datePickerState.selectedDateMillis = dueDate?.let {
+                            com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it)
+                        }
+                    }
+                }
+                val dueDateInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                LaunchedEffect(dueDateInteractionSource) {
+                    dueDateInteractionSource.interactions.collect { interaction ->
+                        if (interaction is androidx.compose.foundation.interaction.PressInteraction.Release) {
+                            showDatePicker = true
+                        }
+                    }
+                }
                 
                 val dueDateText = remember(dueDate) {
                     if (dueDate == null) "" else {
@@ -412,7 +439,8 @@ fun EntryFormScreen(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true },
+                    interactionSource = dueDateInteractionSource,
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = premiumTextFieldColors(if (isDark) DateTimeDark else DateTimeLight)
                 )
@@ -422,7 +450,10 @@ fun EntryFormScreen(
                         onDismissRequest = { showDatePicker = false },
                         confirmButton = {
                             TextButton(onClick = {
-                                viewModel.onDueDateChange(datePickerState.selectedDateMillis)
+                                val localMidnight = datePickerState.selectedDateMillis?.let {
+                                    com.example.jobsheetbook.util.DatePickerUtil.utcPickerMillisToLocalMidnight(it)
+                                }
+                                viewModel.onDueDateChange(localMidnight)
                                 showDatePicker = false
                             }) { Text("OK") }
                         },
@@ -506,14 +537,7 @@ fun EntryFormScreen(
                             Surface(
                                 modifier = Modifier
                                     .clickable {
-                                        selectedBrand = brand
-                                        if (brand == "Others") {
-                                            showCustomBrand = true
-                                            viewModel.onMakeChange("")
-                                        } else {
-                                            showCustomBrand = false
-                                            viewModel.onMakeChange(brand)
-                                        }
+                                        viewModel.onBrandChipSelect(brand)
                                     },
                                 shape = RoundedCornerShape(16.dp),
                                 border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) 
@@ -727,79 +751,98 @@ fun EntryFormScreen(
 
                 Column(Modifier.fillMaxWidth()) {
                     PremiumTextField(
-                        value = if (estimatedCost > 0) estimatedCost.toString() else "",
-                        onValueChange = { viewModel.onEstimatedCostChange(it) },
-                        label = stringResource(R.string.label_estimated_cost),
-                        keyboardType = KeyboardType.Number
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (!uiState.estimateEdited) {
-                            Text(
-                                text = stringResource(R.string.helper_cost_follows_items),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Text(
-                                text = stringResource(R.string.helper_cost_differs_from_items),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = { viewModel.resetEstimatedCostToTotal() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Text(stringResource(R.string.action_reset_to_total), style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Column(Modifier.fillMaxWidth()) {
-                    val isReadOnly = uiState.isFinalCostReadOnly
-                    PremiumTextField(
                         value = if (finalCost > 0) finalCost.toString() else "",
                         onValueChange = { viewModel.onFinalCostChange(it) },
                         label = stringResource(R.string.label_final_cost),
-                        readOnly = isReadOnly,
-                        supportingText = if (uiState.hasTrackerRow) {
-                            { Text(stringResource(R.string.final_cost_set_in_tracker)) }
-                        } else null,
+                        readOnly = uiState.isFinalCostReadOnly,
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Done
                     )
-                    if (!uiState.hasTrackerRow) {
+                    if (uiState.finalCostManualOverride || (uiState.hasTrackerRow && uiState.trackerFinalCost > 0) || uiState.hasAnyPricedItem) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (!uiState.finalCostEdited && !isReadOnly) {
-                                Text(
-                                    text = stringResource(R.string.helper_cost_follows_items),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else if (uiState.finalCostEdited && !isReadOnly) {
-                                Text(
-                                    text = stringResource(R.string.helper_cost_differs_from_items),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = { viewModel.resetFinalCostToTotal() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                ) {
-                                    Text(stringResource(R.string.action_reset_to_total), style = MaterialTheme.typography.labelSmall)
+                            when {
+                                uiState.finalCostManualOverride -> {
+                                    Text(
+                                        text = stringResource(R.string.helper_final_cost_manual_override),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (uiState.hasTrackerRow && uiState.trackerFinalCost > 0) {
+                                        TextButton(
+                                            onClick = { viewModel.setFinalCostManualOverride(false) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) {
+                                            Text(stringResource(R.string.action_reset_to_techmech), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    } else if (uiState.hasAnyPricedItem) {
+                                        TextButton(
+                                            onClick = { viewModel.resetFinalCostToTotal() },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) {
+                                            Text(stringResource(R.string.action_reset_to_total), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                uiState.hasTrackerRow && uiState.trackerFinalCost > 0 -> {
+                                    Text(
+                                        text = stringResource(R.string.helper_final_cost_linked_to_tracker, uiState.trackerFinalCost),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                !uiState.finalCostEdited -> {
+                                    Text(
+                                        text = stringResource(R.string.helper_cost_follows_items),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = stringResource(R.string.helper_cost_differs_from_items),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { viewModel.resetFinalCostToTotal() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(stringResource(R.string.action_reset_to_total), style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { viewModel.setFinalCostManualOverride(!uiState.finalCostManualOverride) }
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.label_manual_override),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.subtitle_manual_override),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.finalCostManualOverride,
+                            onCheckedChange = { viewModel.setFinalCostManualOverride(it) }
+                        )
                     }
                 }
             }

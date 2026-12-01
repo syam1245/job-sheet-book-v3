@@ -40,4 +40,34 @@ class CostUtilTest {
         val result = CostUtil.resolveFinalCost(jobFinalCost = -50, trackerFinalCost = null)
         assertEquals(0, result)
     }
+
+    @Test
+    fun `manual override uses jobFinalCost even when tracker finalCost is greater than zero`() {
+        val result = CostUtil.resolveFinalCost(
+            jobFinalCost = 1800,
+            trackerFinalCost = 1200,
+            isManualOverride = true
+        )
+        assertEquals(1800, result)
+    }
+
+    @Test
+    fun `manual override respects zero jobFinalCost even when tracker finalCost is set`() {
+        val result = CostUtil.resolveFinalCost(
+            jobFinalCost = 0,
+            trackerFinalCost = 1200,
+            isManualOverride = true
+        )
+        assertEquals(0, result)
+    }
+
+    @Test
+    fun `manual override clamps negative jobFinalCost to zero`() {
+        val result = CostUtil.resolveFinalCost(
+            jobFinalCost = -100,
+            trackerFinalCost = 1200,
+            isManualOverride = true
+        )
+        assertEquals(0, result)
+    }
 }

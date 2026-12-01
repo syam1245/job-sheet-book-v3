@@ -118,20 +118,16 @@ class JobRepository @Inject constructor(
     fun getJobsWithLimit(query: String = "", status: String? = null, limit: Int = 20): Flow<List<Job>> {
         val ninetyDaysAgo = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
         val (tomorrowStart, thirdDayStart) = urgentDateBounds()
-        
-        val effectiveStatus = if (query.isNotBlank()) null else status
-        
-        return jobDao.getJobsWithLimit(query.trim(), effectiveStatus, limit, ninetyDaysAgo, tomorrowStart, thirdDayStart)
+
+        return jobDao.getJobsWithLimit(query.trim(), status, limit, ninetyDaysAgo, tomorrowStart, thirdDayStart)
             .map { list -> list.map { it.toDomain() } }
     }
 
     fun getFilteredJobsCount(query: String = "", status: String? = null): Flow<Int> {
         val ninetyDaysAgo = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
         val (tomorrowStart, thirdDayStart) = urgentDateBounds()
-        
-        val effectiveStatus = if (query.isNotBlank()) null else status
-        
-        return jobDao.getFilteredJobsCount(query.trim(), effectiveStatus, ninetyDaysAgo, tomorrowStart, thirdDayStart)
+
+        return jobDao.getFilteredJobsCount(query.trim(), status, ninetyDaysAgo, tomorrowStart, thirdDayStart)
     }
 
     fun getNewestJobsCount(): Flow<Int> = jobDao.getNewestJobsCount()
@@ -175,7 +171,9 @@ class JobRepository @Inject constructor(
         if (customer.phoneNumber.isBlank()) return
         val existingCustomer = customerDao.getCustomerByPhone(customer.phoneNumber)
 
-        if (existingCustomer == null || existingCustomer.name != customer.name) {
+        val shouldSave = existingCustomer == null ||
+            (customer.name.isNotBlank() && existingCustomer.name != customer.name)
+        if (shouldSave) {
             val updatedCustomer = customer.copy(lastModified = System.currentTimeMillis())
             customerDao.insertCustomer(updatedCustomer)
             uploadSafely("Customer upload") { syncManager.uploadCustomer(updatedCustomer) }
@@ -200,12 +198,18 @@ class JobRepository @Inject constructor(
     }
 
     suspend fun updateJob(job: Job) {
+        if (jobDeletionDao.isPermanentlyDeleted(job.jobId)) {
+            return
+        }
         val jobEntity = job.toEntity()
         val normalizedJob = if (jobEntity.status !in listOf("Delivered", "Return")) {
             jobEntity.copy(isArchived = false)
         } else jobEntity
-        val existingJob = jobDao.getJobById(jobEntity.jobId)
+        val existingJob = jobDao.getJobByIdIncludingDeleted(jobEntity.jobId)
         if (existingJob != null) {
+            if (existingJob.isDeleted && !normalizedJob.isDeleted) {
+                return
+            }
             val existingForComparison = existingJob.copy(
                 devicePassword = DevicePasswordCrypto.decrypt(existingJob.devicePassword),
                 lastModified = 0L
@@ -223,11 +227,25 @@ class JobRepository @Inject constructor(
         val updatedJob = normalizedJob.copy(lastModified = System.currentTimeMillis())
         jobDao.updateJob(updatedJob)
         uploadSafely("Job upload") { syncManager.uploadJob(updatedJob) }
+
+        if (existingJob != null && existingJob.customerPhone != updatedJob.customerPhone) {
+            val events = jobEventDao.getAllEventsForJobIncludingDeleted(updatedJob.jobId)
+            if (events.isNotEmpty()) {
+                uploadSafely("Event phone migration") {
+                    syncManager.migrateJobEventsCustomerPhone(
+                        oldCustomerPhone = existingJob.customerPhone,
+                        newCustomerPhone = updatedJob.customerPhone,
+                        events = events
+                    )
+                }
+            }
+        }
     }
 
     suspend fun deleteJob(jobId: Long) {
         val timestamp = System.currentTimeMillis()
         val existingJob = jobDao.getJobByIdIncludingDeleted(jobId)
+        val events = jobEventDao.getAllEventsForJobIncludingDeleted(jobId)
         jobDao.softDeleteJob(jobId, timestamp)
         jobEventDao.softDeleteEventsForJob(jobId, timestamp)
         
@@ -247,6 +265,10 @@ class JobRepository @Inject constructor(
                 lastModified = timestamp
             )
         uploadSafely("Job deletion upload") { syncManager.uploadJob(jobToSync) }
+        events.forEach { event ->
+            val deletedEvent = event.copy(isDeleted = true, lastModified = timestamp)
+            uploadSafely("Job event deletion upload") { syncManager.uploadEvent(deletedEvent) }
+        }
     }
 
 
@@ -269,14 +291,16 @@ class JobRepository @Inject constructor(
         jobDao.searchDeletedJobs(query.trim()).map { jobs -> jobs.map { it.toDomain() } }
 
     suspend fun restoreDeletedJob(jobId: Long): Boolean {
+        if (jobDeletionDao.isPermanentlyDeleted(jobId)) return false
         val job = jobDao.getJobByIdIncludingDeleted(jobId)?.takeIf { it.isDeleted } ?: return false
         val timestamp = System.currentTimeMillis()
         val restoredJob = job.copy(isDeleted = false, isArchived = false, lastModified = timestamp)
-        jobDao.updateJob(restoredJob)
-        uploadSafely("Restored job upload") { syncManager.uploadJob(restoredJob) }
-
         val events = jobEventDao.getAllEventsForJobIncludingDeleted(jobId)
+
+        jobDao.updateJob(restoredJob)
         jobEventDao.restoreEventsForJob(jobId, timestamp)
+
+        uploadSafely("Restored job upload") { syncManager.uploadJob(restoredJob) }
         events.forEach { event ->
             val restoredEvent = event.copy(isDeleted = false, lastModified = timestamp)
             uploadSafely("Restored job event upload") { syncManager.uploadEvent(restoredEvent) }
@@ -304,6 +328,10 @@ class JobRepository @Inject constructor(
 
     fun getJobByIdFlow(jobId: Long): Flow<Job?> {
         return jobDao.getJobByIdFlow(jobId).map { it?.toDomain() }
+    }
+
+    suspend fun peekNextJobId(): Long {
+        return jobDao.peekNextJobId()
     }
 
     suspend fun getNextJobId(): Long {

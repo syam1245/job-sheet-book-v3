@@ -73,14 +73,21 @@ object PdfGenerator {
         canvas.drawLine(40f, y, 555f, y, paint)
         y += 15f
 
-        fun drawSectionTable(title: String, list: List<com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem>, titleColor: Int) {
-            paint.textSize = 11f
-            paint.isFakeBoldText = true
-            paint.color = titleColor
-            canvas.drawText(title, 40f, y, paint)
-            y += 14f
+        fun startNewPage() {
+            pdfDocument.finishPage(page)
+            val newPageInfo = PdfDocument.PageInfo.Builder(595, 842, pdfDocument.pages.size + 1).create()
+            page = pdfDocument.startPage(newPageInfo)
+            canvas = page.canvas
+            y = 40f
+        }
 
-            // Table Header
+        fun ensureSpace(neededHeight: Float) {
+            if (y + neededHeight > 795f) {
+                startNewPage()
+            }
+        }
+
+        fun drawTableHeader() {
             paint.textSize = 8.5f
             paint.isFakeBoldText = true
             paint.color = Color.DKGRAY
@@ -102,24 +109,38 @@ object PdfGenerator {
             paint.isFakeBoldText = false
             paint.color = Color.BLACK
             paint.textSize = 8.5f
+        }
+
+        fun drawSectionTable(title: String, list: List<com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem>, titleColor: Int) {
+            // Keep section title, column header, and at least one row/empty line together
+            ensureSpace(58f)
+            paint.textSize = 11f
+            paint.isFakeBoldText = true
+            paint.color = titleColor
+            canvas.drawText(title, 40f, y, paint)
+            y += 14f
+
+            drawTableHeader()
 
             if (list.isEmpty()) {
+                ensureSpace(20f)
                 paint.color = Color.GRAY
                 canvas.drawText("No jobs in this section", 40f, y, paint)
                 y += 16f
             } else {
                 list.forEachIndexed { index, item ->
-                    if (y > 790f) {
-                        pdfDocument.finishPage(page)
-                        val newPageInfo = PdfDocument.PageInfo.Builder(595, 842, pdfDocument.pages.size + 1).create()
-                        page = pdfDocument.startPage(newPageInfo)
-                        canvas = page.canvas
-                        y = 40f
+                    if (y > 785f) {
+                        startNewPage()
+                        drawTableHeader()
                     }
 
                     val jobDateStr = SimpleDateFormat("dd/MM/yy", Locale.getDefault()).format(Date(item.job.createdAt))
+                    val rawTmId = item.info.tmJobId.ifBlank { "--" }
+                    val fitCount = paint.breakText(rawTmId, true, 46f, null).coerceAtLeast(1)
+                    val tmIdDisplay = if (fitCount < rawTmId.length) rawTmId.take(fitCount) else rawTmId
+
                     canvas.drawText("${index + 1}", 40f, y, paint)
-                    canvas.drawText(item.info.tmJobId.ifBlank { "--" }, 65f, y, paint)
+                    canvas.drawText(tmIdDisplay, 65f, y, paint)
                     canvas.drawText(item.job.displayId, 115f, y, paint)
                     canvas.drawText(item.job.customerName.take(18), 165f, y, paint)
                     canvas.drawText("${item.job.make}".take(12), 285f, y, paint)
@@ -131,6 +152,7 @@ object PdfGenerator {
             }
 
             // Subtotal row
+            ensureSpace(26f)
             val subtotal = list.sumOf { it.info.tmCost }
             paint.isFakeBoldText = true
             paint.textSize = 9.5f

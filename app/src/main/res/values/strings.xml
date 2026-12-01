@@ -43,6 +43,12 @@
     <string name="techmech_msg_not_recorded">Not recorded</string>
     <string name="techmech_msg_walk_in">Walk-in</string>
     <string name="final_cost_set_in_tracker">Set in the TechMech tracker</string>
+    <string name="label_manual_override">Manual override</string>
+    <string name="subtitle_manual_override">Ignore TechMech tracker &amp; item auto-calculations</string>
+    <string name="helper_final_cost_manual_override">Manual override active</string>
+    <string name="helper_final_cost_linked_to_tracker">Linked to TechMech tracker (₹%1$d)</string>
+    <string name="action_reset_to_techmech">Reset to TechMech</string>
+    <string name="techmech_manual_override_active">Job uses manual override (₹%1$d)</string>
     <string name="no_app_to_open_link">No app found to open this link</string>
 
     <!-- Parts and Services -->
@@ -74,7 +80,6 @@
     <string name="title_services_and_spares">Services and spares</string>
     <string name="label_additional_details">Additional details</string>
     <string name="label_pending_reason">Pending Reason (if applicable)</string>
-    <string name="label_estimated_cost">Estimated Cost (₹)</string>
     <string name="label_final_cost">Final Cost (₹)</string>
     <string name="action_cancel">Cancel</string>
     <string name="trash_bin_subtitle">Deleted jobs stay here until restored or permanently deleted.</string>

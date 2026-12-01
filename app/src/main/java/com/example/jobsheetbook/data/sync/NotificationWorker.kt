@@ -54,8 +54,9 @@ class NotificationWorker @AssistedInject constructor(
     ): List<com.example.jobsheetbook.data.local.entities.JobEntity> {
         val candidates = jobDao.getJobsMissingFinalCost()
         return candidates.filter { job ->
+            if (job.isArchived || job.finalCostManualOverride) return@filter false
             val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
-            com.example.jobsheetbook.util.CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost) == 0
+            com.example.jobsheetbook.util.CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride) == 0
         }
     }
 
@@ -288,6 +289,13 @@ class NotificationWorker @AssistedInject constructor(
 
         for (state in pendingParts) {
             val job = jobDao.getJobById(state.jobId) ?: continue
+            if (job.isArchived ||
+                job.status.equals("Delivered", ignoreCase = true) ||
+                job.status.equals("Return", ignoreCase = true)
+            ) {
+                partsOrderRepo.clearState(state.jobId)
+                continue
+            }
             val displayId = job.displayId
             val customerName = job.customerName
             val make = job.make
@@ -327,53 +335,51 @@ class NotificationWorker @AssistedInject constructor(
                     currentHour, currentMinute, 10, 0, today, partsPrefs.getString(saturdayArrivalKey, "")
                 )
 
+            val lastPartsNotifyDate = partsPrefs.getString("last_parts_notify_${state.jobId}", "")
+            val pastKey = "cutoffpast_notify_${state.jobId}"
+            val cutoffKey = "cutoff_notify_${state.jobId}"
+
             if (isMissedFridayDue) {
                 pTitle = "📦 Friday Order Missed"
                 pBody = "Job #${displayId} | ${parts} not ordered Friday. Order now — parts arrive Monday. Complete job Monday from 10 AM."
                 notificationId = (state.jobId * 10 + 3).toInt()
                 preferenceToMark = missedFridayKey to today
-            } else if (state.confirmedOrder && state.orderStatus == "Pending" && partsPendingDays >= 3) {
-                val lastDate = partsPrefs.getString("last_parts_notify_${state.jobId}", "")
-                if (lastDate != today) {
-                    pTitle = "📦 Parts Order Stuck (3+ Days)"
-                    pBody = "Job #${displayId} | ${customerName}'s ${make} needs: ${parts}. Order placed ${partsPendingDays} days ago — follow up with supplier or cancel."
-                    notificationId = (state.jobId * 10 + 6).toInt()
-                    
-                    preferenceToMark = "last_parts_notify_${state.jobId}" to today
-                }
             } else if (state.confirmedOrder &&
                 state.orderStatus == "Pending" &&
-                currentHour in 10..17) {
-                // Only notify once per day — check lastPartsNotifiedDate
-                val lastDate = partsPrefs.getString(
-                    "last_parts_notify_${state.jobId}", "")
-                
-                if (lastDate != today) {
-                    pTitle = "📦 Parts Order Pending"
-                    pBody = "Job #${displayId} | ${customerName}'s ${make}: ${parts} order not placed yet. Open job to order via WhatsApp."
-                    notificationId = (state.jobId * 10 + 5).toInt()
-                    
-                    // Save today's date so it only notifies once per day
-                    preferenceToMark = "last_parts_notify_${state.jobId}" to today
-                }
-            } else if (state.orderStatus == "Pending" && currentHour >= 19) {
+                partsPendingDays >= 3 &&
+                lastPartsNotifyDate != today
+            ) {
+                pTitle = "📦 Parts Order Stuck (3+ Days)"
+                pBody = "Job #${displayId} | ${customerName}'s ${make} needs: ${parts}. Pending for ${partsPendingDays} days — follow up with supplier or cancel."
+                notificationId = (state.jobId * 10 + 6).toInt()
+                preferenceToMark = "last_parts_notify_${state.jobId}" to today
+            } else if (state.confirmedOrder &&
+                state.orderStatus == "Pending" &&
+                currentHour in 10..17 &&
+                lastPartsNotifyDate != today
+            ) {
+                pTitle = "📦 Parts Order Pending"
+                pBody = "Job #${displayId} | ${customerName}'s ${make}: ${parts} order not placed yet. Open job to order via WhatsApp."
+                notificationId = (state.jobId * 10 + 5).toInt()
+                preferenceToMark = "last_parts_notify_${state.jobId}" to today
+            } else if (state.orderStatus == "Pending" &&
+                currentHour >= 19 &&
+                partsPrefs.getString(pastKey, "") != today
+            ) {
                 // "Courier Cutoff Passed" — fire once per day after 7 PM if not yet ordered
-                val pastKey = "cutoffpast_notify_${state.jobId}"
-                if (partsPrefs.getString(pastKey, "") != today) {
-                    pTitle = "🚨 Courier Cutoff Passed!"
-                    pBody = "Job #${displayId} | ${customerName}'s ${make} ${model}: ${parts} not ordered. Order first thing tomorrow morning."
-                    notificationId = (state.jobId * 10 + 2).toInt()
-                    preferenceToMark = pastKey to today
-                }
-            } else if (state.orderStatus == "Pending" && currentHour >= 18) {
+                pTitle = "🚨 Courier Cutoff Passed!"
+                pBody = "Job #${displayId} | ${customerName}'s ${make} ${model}: ${parts} not ordered. Order first thing tomorrow morning."
+                notificationId = (state.jobId * 10 + 2).toInt()
+                preferenceToMark = pastKey to today
+            } else if (state.orderStatus == "Pending" &&
+                currentHour >= 18 &&
+                partsPrefs.getString(cutoffKey, "") != today
+            ) {
                 // "Order Before Cutoff" — fire once per day after 6 PM if not yet ordered
-                val cutoffKey = "cutoff_notify_${state.jobId}"
-                if (partsPrefs.getString(cutoffKey, "") != today) {
-                    pTitle = "⚠️ Order Parts Before Cutoff!"
-                    pBody = "Job #${displayId} needs: ${parts}. Order before 7 PM or customer waits another day!"
-                    notificationId = (state.jobId * 10 + 1).toInt()
-                    preferenceToMark = cutoffKey to today
-                }
+                pTitle = "⚠️ Order Parts Before Cutoff!"
+                pBody = "Job #${displayId} needs: ${parts}. Order before 7 PM or customer waits another day!"
+                notificationId = (state.jobId * 10 + 1).toInt()
+                preferenceToMark = cutoffKey to today
             } else if (isSaturdayArrivalDue) {
                 pTitle = "📬 Parts Should Arrive Today"
                 pBody = "Job #${displayId} | ${customerName}'s ${make} ${model}: ${parts} ordered Saturday. Check delivery and start repair."

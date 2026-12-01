@@ -6,6 +6,7 @@ import com.example.jobsheetbook.data.repository.PartsOrderRepository
 import com.example.jobsheetbook.data.repository.PartsOrderState
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
 import com.example.jobsheetbook.domain.models.Job
+import com.example.jobsheetbook.domain.models.JobStatus
 import com.example.jobsheetbook.util.PartsKeywordDetector
 import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
@@ -30,25 +31,39 @@ class ManageJobUseCase @Inject constructor(
     suspend fun deleteJob(jobId: Long) {
         jobRepository.deleteJob(jobId)
         // Keep the phone-only parts record so restoring this job also restores its tracking.
-        chipLevelRepo.deleteChipLevelInfo(jobId)
-        try {
-            syncManager.deleteChipLevel(jobId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            android.util.Log.w("ManageJobUseCase", "Chip-level deletion upload failed", e)
+        if (chipLevelRepo.getChipLevelInfo(jobId) != null) {
+            chipLevelRepo.deleteChipLevelInfo(jobId)
+            try {
+                syncManager.deleteChipLevel(jobId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("ManageJobUseCase", "Chip-level deletion upload failed", e)
+            }
         }
     }
 
     private suspend fun managePartsOrderState(jobId: Long, remarks: String, status: String) {
+        val parsedStatus = JobStatus.fromString(status)
+        if (parsedStatus == JobStatus.DELIVERED || parsedStatus == JobStatus.RETURN) {
+            partsOrderRepo.clearState(jobId)
+            return
+        }
+
         val detectedParts = PartsKeywordDetector.detectParts(remarks)
-        if (detectedParts.isNotEmpty() && status !in listOf("Delivered", "Return", "Chip-Level")) {
+        val isOutsourced = parsedStatus == JobStatus.CHIP_LEVEL || parsedStatus == JobStatus.SENT_OUT
+        if (detectedParts.isNotEmpty() && !isOutsourced) {
             val existing = partsOrderRepo.getState(jobId)
             if (existing == null) {
                 partsOrderRepo.saveState(PartsOrderState(jobId = jobId, detectedParts = detectedParts))
+            } else if (existing.detectedParts != detectedParts) {
+                partsOrderRepo.saveState(existing.copy(detectedParts = detectedParts))
             }
-        } else if (status in listOf("Delivered", "Return")) {
-            partsOrderRepo.clearState(jobId)
+        } else if (detectedParts.isEmpty()) {
+            val existing = partsOrderRepo.getState(jobId)
+            if (existing != null && existing.orderStatus == "Pending") {
+                partsOrderRepo.clearState(jobId)
+            }
         }
     }
 }

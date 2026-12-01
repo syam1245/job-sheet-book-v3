@@ -39,7 +39,7 @@ interface JobDao {
     @Query("SELECT * FROM jobs WHERE jobId = :jobId AND isDeleted = 0")
     suspend fun getJobById(jobId: Long): JobEntity?
 
-    @Query("SELECT * FROM jobs WHERE jobId = :jobId")
+    @Query("SELECT * FROM jobs WHERE jobId = :jobId AND isDeleted = 0")
     fun getJobByIdFlow(jobId: Long): Flow<JobEntity?>
 
     @Query("SELECT * FROM jobs WHERE jobId = :jobId")
@@ -49,6 +49,7 @@ interface JobDao {
         SELECT * FROM jobs
         WHERE isDeleted = 1
           AND (:query = '' OR displayJobId LIKE '%' || :query || '%'
+            OR printf('D-%05d', jobId) LIKE '%' || :query || '%'
             OR CAST(jobId AS TEXT) LIKE '%' || :query || '%'
             OR customerName LIKE '%' || :query || '%'
             OR customerPhone LIKE '%' || :query || '%'
@@ -61,14 +62,14 @@ interface JobDao {
 
     @Query("""
         SELECT * FROM jobs 
-        WHERE (customerPhone LIKE '%' || :query || '%' OR displayJobId LIKE '%' || :query || '%' OR jobId LIKE '%' || :query || '%' OR customerName LIKE '%' || :query || '%')
+        WHERE (:query = '' OR customerPhone LIKE '%' || :query || '%' OR displayJobId LIKE '%' || :query || '%' OR printf('D-%05d', jobId) LIKE '%' || :query || '%' OR CAST(jobId AS TEXT) LIKE '%' || :query || '%' OR customerName LIKE '%' || :query || '%' OR make LIKE '%' || :query || '%' OR model LIKE '%' || :query || '%' OR remarks LIKE '%' || :query || '%')
         AND (
-            (:status = 'Newest' AND status NOT IN ('Delivered', 'Return')) OR
+            (:status = 'Newest' AND status NOT IN ('Delivered', 'Return') AND isArchived = 0) OR
             (:status = 'Old-Jobs' AND createdAt < :ninetyDaysAgo) OR
             (:status = 'Chip-Level' AND (status LIKE '%Chip%Level%' OR status LIKE '%chip%level%') AND isArchived = 0) OR
             (:status = 'Delivered' AND status = 'Delivered') OR
             (:status = 'Return' AND status = 'Return') OR
-            (:status = 'Work in-progress' AND status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending')) OR
+            (:status = 'Work in-progress' AND status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending') AND isArchived = 0) OR
             (:status NOT IN ('Newest', 'Old-Jobs', 'Chip-Level', 'Delivered', 'Return', 'Work in-progress') AND status = :status AND isArchived = 0)
         )
         AND isDeleted = 0
@@ -81,6 +82,7 @@ interface JobDao {
         WHERE (:query = '' OR
             customerPhone LIKE '%' || :query || '%' 
             OR displayJobId LIKE '%' || :query || '%' 
+            OR printf('D-%05d', jobId) LIKE '%' || :query || '%' 
             OR CAST(jobId AS TEXT) LIKE '%' || :query || '%' 
             OR customerName LIKE '%' || :query || '%'
             OR make LIKE '%' || :query || '%'
@@ -97,6 +99,7 @@ interface JobDao {
         WHERE (:query = '' OR
             customerPhone LIKE '%' || :query || '%' 
             OR displayJobId LIKE '%' || :query || '%' 
+            OR printf('D-%05d', jobId) LIKE '%' || :query || '%' 
             OR CAST(jobId AS TEXT) LIKE '%' || :query || '%' 
             OR customerName LIKE '%' || :query || '%'
             OR make LIKE '%' || :query || '%'
@@ -113,6 +116,7 @@ interface JobDao {
         WHERE (:query = '' OR
             customerPhone LIKE '%' || :query || '%' 
             OR displayJobId LIKE '%' || :query || '%' 
+            OR printf('D-%05d', jobId) LIKE '%' || :query || '%' 
             OR CAST(jobId AS TEXT) LIKE '%' || :query || '%' 
             OR customerName LIKE '%' || :query || '%'
             OR make LIKE '%' || :query || '%'
@@ -130,6 +134,7 @@ interface JobDao {
             OR (:status = 'Chip-Level' AND (status LIKE '%Chip%Level%' OR status LIKE '%chip%level%'))
             OR (:status = 'Work in-progress' AND status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending'))
         ) 
+        AND (:status IN ('Delivered', 'Return') OR isArchived = 0)
         AND isDeleted = 0
     """)
     fun getStatusCount(status: String): Flow<Int>
@@ -137,7 +142,7 @@ interface JobDao {
     @Query("SELECT COUNT(*) FROM jobs WHERE isDeleted = 0")
     fun getTotalJobsCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM jobs WHERE isDeleted = 0 AND status NOT IN ('Delivered', 'Return')")
+    @Query("SELECT COUNT(*) FROM jobs WHERE isDeleted = 0 AND isArchived = 0 AND status NOT IN ('Delivered', 'Return')")
     fun getNewestJobsCount(): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM jobs WHERE isDeleted = 0 AND createdAt < :ninetyDaysAgo")
@@ -146,14 +151,14 @@ interface JobDao {
     @Query("""
         SELECT 
             COUNT(*) AS totalCount,
-            COALESCE(SUM(CASE WHEN status NOT IN ('Delivered', 'Return') THEN 1 ELSE 0 END), 0) AS activeCount,
-            COALESCE(SUM(CASE WHEN status = 'Received' THEN 1 ELSE 0 END), 0) AS receivedCount,
-            COALESCE(SUM(CASE WHEN status = 'Ready' THEN 1 ELSE 0 END), 0) AS readyCount,
-            COALESCE(SUM(CASE WHEN status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending') THEN 1 ELSE 0 END), 0) AS inProgressCount,
-            COALESCE(SUM(CASE WHEN status LIKE '%Chip%Level%' OR status LIKE '%chip%level%' THEN 1 ELSE 0 END), 0) AS chipLevelCount,
+            COALESCE(SUM(CASE WHEN status NOT IN ('Delivered', 'Return') AND isArchived = 0 THEN 1 ELSE 0 END), 0) AS activeCount,
+            COALESCE(SUM(CASE WHEN status = 'Received' AND isArchived = 0 THEN 1 ELSE 0 END), 0) AS receivedCount,
+            COALESCE(SUM(CASE WHEN status = 'Ready' AND isArchived = 0 THEN 1 ELSE 0 END), 0) AS readyCount,
+            COALESCE(SUM(CASE WHEN status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending') AND isArchived = 0 THEN 1 ELSE 0 END), 0) AS inProgressCount,
+            COALESCE(SUM(CASE WHEN (status LIKE '%Chip%Level%' OR status LIKE '%chip%level%') AND isArchived = 0 THEN 1 ELSE 0 END), 0) AS chipLevelCount,
             COALESCE(SUM(CASE WHEN status = 'Return' THEN 1 ELSE 0 END), 0) AS returnCount,
             COALESCE(SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END), 0) AS deliveredCount,
-            COALESCE(SUM(CASE WHEN status NOT IN ('Delivered', 'Return') THEN 1 ELSE 0 END), 0) AS newestCount,
+            COALESCE(SUM(CASE WHEN status NOT IN ('Delivered', 'Return') AND isArchived = 0 THEN 1 ELSE 0 END), 0) AS newestCount,
             COALESCE(SUM(CASE WHEN createdAt < :ninetyDaysAgo THEN 1 ELSE 0 END), 0) AS oldJobsCount
         FROM jobs
         WHERE isDeleted = 0
@@ -163,20 +168,21 @@ interface JobDao {
     @Query("""
         SELECT * FROM jobs 
         WHERE isDeleted = 0
-        AND (:query != '' OR :status IS NULL OR :status IN ('Newest', 'Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
+        AND (:query != '' OR :status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
             :status IS NULL 
             OR (:status = 'Newest' AND status NOT IN ('Delivered', 'Return')) 
             OR (:status = 'Old-Jobs' AND createdAt < :ninetyDaysAgo) 
             OR (:status = 'Chip-Level' AND (status LIKE '%Chip%Level%' OR status LIKE '%chip%level%')) 
             OR (:status = 'Work in-progress' AND status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending')) 
-            OR (:status = 'Urgent' AND dueDate >= :tomorrowStart AND dueDate < :thirdDayStart AND status NOT IN ('Delivered', 'Return') AND isArchived = 0)
+            OR (:status = 'Urgent' AND dueDate >= :tomorrowStart AND dueDate < :thirdDayStart AND status NOT IN ('Ready', 'Delivered', 'Return') AND isArchived = 0)
             OR (:status NOT IN ('Newest', 'Old-Jobs', 'Chip-Level', 'Work in-progress', 'Urgent') AND status = :status)
         )
         AND (
             :query = '' 
             OR customerPhone LIKE '%' || :query || '%' 
             OR displayJobId LIKE '%' || :query || '%' 
+            OR printf('D-%05d', jobId) LIKE '%' || :query || '%' 
             OR CAST(jobId AS TEXT) LIKE '%' || :query || '%' 
             OR customerName LIKE '%' || :query || '%' 
             OR make LIKE '%' || :query || '%' 
@@ -198,20 +204,21 @@ interface JobDao {
     @Query("""
         SELECT COUNT(*) FROM jobs 
         WHERE isDeleted = 0
-        AND (:query != '' OR :status IS NULL OR :status IN ('Newest', 'Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
+        AND (:query != '' OR :status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
             :status IS NULL 
             OR (:status = 'Newest' AND status NOT IN ('Delivered', 'Return')) 
             OR (:status = 'Old-Jobs' AND createdAt < :ninetyDaysAgo) 
             OR (:status = 'Chip-Level' AND (status LIKE '%Chip%Level%' OR status LIKE '%chip%level%')) 
             OR (:status = 'Work in-progress' AND status IN ('Work in-progress', 'In Progress', 'In-Progress', 'Pending')) 
-            OR (:status = 'Urgent' AND dueDate >= :tomorrowStart AND dueDate < :thirdDayStart AND status NOT IN ('Delivered', 'Return') AND isArchived = 0)
+            OR (:status = 'Urgent' AND dueDate >= :tomorrowStart AND dueDate < :thirdDayStart AND status NOT IN ('Ready', 'Delivered', 'Return') AND isArchived = 0)
             OR (:status NOT IN ('Newest', 'Old-Jobs', 'Chip-Level', 'Work in-progress', 'Urgent') AND status = :status)
         )
         AND (
             :query = '' 
             OR customerPhone LIKE '%' || :query || '%' 
             OR displayJobId LIKE '%' || :query || '%' 
+            OR printf('D-%05d', jobId) LIKE '%' || :query || '%' 
             OR CAST(jobId AS TEXT) LIKE '%' || :query || '%' 
             OR customerName LIKE '%' || :query || '%' 
             OR make LIKE '%' || :query || '%' 
@@ -231,6 +238,7 @@ interface JobDao {
         SELECT * FROM jobs 
         WHERE status NOT IN ('Delivered', 'Return') 
         AND isDeleted = 0 
+        AND isArchived = 0 
         ORDER BY createdAt DESC, jobId DESC
     """)
     fun getActiveJobsPaging(): PagingSource<Int, JobEntity>
@@ -238,7 +246,7 @@ interface JobDao {
     @Query("SELECT * FROM jobs WHERE isDeleted = 0 ORDER BY createdAt DESC, jobId DESC")
     fun getAllNonDeletedJobsPaging(): PagingSource<Int, JobEntity>
 
-    @Query("SELECT COUNT(*) FROM jobs WHERE status NOT IN ('Delivered', 'Return') AND isDeleted = 0")
+    @Query("SELECT COUNT(*) FROM jobs WHERE status NOT IN ('Delivered', 'Return') AND isDeleted = 0 AND isArchived = 0")
     fun getActiveJobsCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -259,15 +267,19 @@ interface JobDao {
     """)
     suspend fun getMaxUsedJobId(): Long?
 
-    @Transaction
-    suspend fun allocateNextJobId(): Long {
+    suspend fun peekNextJobId(): Long {
         val maxUsedId = getMaxUsedJobId() ?: 0L
         val storedNextId = getStoredNextJobId() ?: JobIdSequenceEntity.FIRST_JOB_ID
-        val allocatedId = maxOf(
+        return maxOf(
             JobIdSequenceEntity.FIRST_JOB_ID,
             storedNextId,
             maxUsedId + 1L
         )
+    }
+
+    @Transaction
+    suspend fun allocateNextJobId(): Long {
+        val allocatedId = peekNextJobId()
         saveJobIdSequence(JobIdSequenceEntity(nextId = allocatedId + 1L))
         return allocatedId
     }
@@ -373,14 +385,15 @@ interface JobDao {
     """)
     suspend fun getJobsCreatedToday(startOfDay: Long, endOfDay: Long): List<JobEntity>
 
-    // Jobs whose status changed to Delivered or Ready today
+    // Jobs whose status is Delivered and changed to Delivered today
     @Query("""
         SELECT DISTINCT j.* FROM jobs j
         INNER JOIN job_events e ON j.jobId = e.jobId
         WHERE j.isDeleted = 0
+        AND j.status = 'Delivered'
         AND e.isDeleted = 0
         AND e.eventType = 'STATUS_CHANGE'
-        AND e.description LIKE '%Delivered%'
+        AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%')
         AND e.timestamp >= :startOfDay
         AND e.timestamp <= :endOfDay
         ORDER BY j.jobId ASC
@@ -393,7 +406,7 @@ interface JobDao {
         WHERE j.isDeleted = 0
         AND e.isDeleted = 0
         AND e.eventType = 'STATUS_CHANGE'
-        AND e.description LIKE '%Chip-Level%'
+        AND (e.description LIKE 'Chip-Level%' OR e.description LIKE '[Policy Override] Chip-Level%')
         AND e.timestamp >= :startOfDay
         AND e.timestamp <= :endOfDay
         ORDER BY j.jobId ASC
@@ -416,6 +429,25 @@ interface JobDao {
      * but delivered today must NOT be immediately archived.
      */
     @Query("""
+        SELECT * FROM jobs
+        WHERE status IN ('Delivered', 'Return')
+        AND isArchived = 0
+        AND isDeleted = 0
+        AND lastModified < :threshold
+        AND NOT EXISTS (
+            SELECT 1 FROM job_events e
+            WHERE e.jobId = jobs.jobId
+              AND e.isDeleted = 0
+              AND e.eventType = 'STATUS_CHANGE'
+              AND (
+                  (jobs.status = 'Delivered' AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%'))
+                  OR (jobs.status = 'Return' AND (e.description LIKE 'Return%' OR e.description LIKE '[Policy Override] Return%'))
+              )
+        )
+    """)
+    suspend fun getTerminalJobsMissingEventBeforeArchive(threshold: Long): List<JobEntity>
+
+    @Query("""
         UPDATE jobs SET isArchived = 1, lastModified = :timestamp
         WHERE status IN ('Delivered', 'Return')
         AND isArchived = 0
@@ -425,7 +457,10 @@ interface JobDao {
              WHERE e.jobId = jobs.jobId
                AND e.isDeleted = 0
                AND e.eventType = 'STATUS_CHANGE'
-               AND (e.description LIKE '%Delivered%' OR e.description LIKE '%Return%')),
+               AND (
+                   e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%'
+                   OR e.description LIKE 'Return%' OR e.description LIKE '[Policy Override] Return%'
+               )),
             lastModified
         ) < :threshold
     """)
@@ -441,7 +476,10 @@ interface JobDao {
              WHERE e.jobId = jobs.jobId
                AND e.isDeleted = 0
                AND e.eventType = 'STATUS_CHANGE'
-               AND (e.description LIKE '%Delivered%' OR e.description LIKE '%Return%')),
+               AND (
+                   e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%'
+                   OR e.description LIKE 'Return%' OR e.description LIKE '[Policy Override] Return%'
+               )),
             lastModified
         ) >= :cutoff
     """)
@@ -462,7 +500,7 @@ interface JobDao {
         SELECT * FROM jobs 
         WHERE dueDate IS NOT NULL 
         AND dueDate >= :tomorrowStart AND dueDate < :thirdDayStart
-        AND status NOT IN ('Delivered', 'Return')
+        AND status NOT IN ('Ready', 'Delivered', 'Return')
         AND isDeleted = 0
         AND isArchived = 0
         ORDER BY dueDate ASC
@@ -472,7 +510,7 @@ interface JobDao {
     @Query("""
         SELECT * FROM jobs 
         WHERE dueDate >= :tomorrowStart AND dueDate < :thirdDayStart
-        AND status NOT IN ('Delivered', 'Return')
+        AND status NOT IN ('Ready', 'Delivered', 'Return')
         AND isDeleted = 0
         AND isArchived = 0
         ORDER BY dueDate ASC
@@ -485,7 +523,7 @@ interface JobDao {
     @Query("""
         SELECT COUNT(*) FROM jobs 
         WHERE dueDate >= :tomorrowStart AND dueDate < :thirdDayStart
-        AND status NOT IN ('Delivered', 'Return')
+        AND status NOT IN ('Ready', 'Delivered', 'Return')
         AND isDeleted = 0
         AND isArchived = 0
     """)
@@ -507,7 +545,7 @@ interface JobDao {
                     WHERE e.jobId = j.jobId 
                     AND e.isDeleted = 0
                     AND e.eventType = 'STATUS_CHANGE' 
-                    AND e.description LIKE '%Delivered%' 
+                    AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%') 
                     ORDER BY e.timestamp DESC LIMIT 1),
                    j.lastModified
                ) AS deliveredAt
@@ -519,7 +557,7 @@ interface JobDao {
              WHERE e.jobId = j.jobId 
              AND e.isDeleted = 0
              AND e.eventType = 'STATUS_CHANGE' 
-             AND e.description LIKE '%Delivered%' 
+             AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%') 
              ORDER BY e.timestamp DESC LIMIT 1),
             j.lastModified
         ) BETWEEN :startOfRange AND :endOfRange
@@ -531,6 +569,8 @@ interface JobDao {
         SELECT * FROM jobs 
         WHERE status IN ('Ready', 'Delivered') 
         AND finalCost = 0 
+        AND isArchived = 0
+        AND finalCostManualOverride = 0
         AND isDeleted = 0
         ORDER BY createdAt ASC
     """)

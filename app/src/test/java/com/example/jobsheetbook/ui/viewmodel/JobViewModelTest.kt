@@ -41,6 +41,13 @@ class JobViewModelTest {
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        mockkStatic(android.util.Log::class)
+        every { android.util.Log.d(any(), any()) } returns 0
+        every { android.util.Log.w(any(), any<String>()) } returns 0
+        every { android.util.Log.w(any(), any<Throwable>()) } returns 0
+        every { android.util.Log.w(any(), any(), any()) } returns 0
+        every { android.util.Log.e(any(), any()) } returns 0
+        every { android.util.Log.e(any(), any(), any()) } returns 0
         every { appPreferences.themeMode } returns MutableStateFlow(com.example.jobsheetbook.data.local.ThemeMode.SYSTEM)
         viewModel = JobViewModel(
             repository, chipLevelRepo, appPreferences, notificationStateRepo,
@@ -51,6 +58,7 @@ class JobViewModelTest {
 
     @After
     fun tearDown() {
+        unmockkStatic(android.util.Log::class)
         Dispatchers.resetMain()
     }
 
@@ -60,7 +68,7 @@ class JobViewModelTest {
             make = "", model = "", serialNumber = "", devicePassword = "", remarks = "",
             status = status, rawStatus = status.value, imagePaths = emptyList(),
             accessories = emptyMap(), jobTypes = emptyList(), dueDate = null,
-            pendingReason = "", estimatedCost = 0, finalCost = 0, lastModified = 0L,
+            pendingReason = "", finalCost = 0, lastModified = 0L,
             isDeleted = false, displayJobId = null, isArchived = isArchived
         )
     }
@@ -595,7 +603,7 @@ class JobViewModelTest {
         viewModel.onCustomerPhoneChange("12345")
         assertTrue(viewModel.jobFormUiState.value.isQuickMode)
 
-        coEvery { repository.getNextJobId() } returns 123L
+        coEvery { repository.peekNextJobId() } returns 123L
         viewModel.resetForm()
         advanceUntilIdle()
 
@@ -603,6 +611,7 @@ class JobViewModelTest {
         assertFalse(viewModel.jobFormUiState.value.originalPhoneWasBlank)
         assertEquals("D-00123", viewModel.jobFormUiState.value.jobIdInput)
         assertEquals("", viewModel.jobFormUiState.value.customerPhone)
+        coVerify(exactly = 0) { repository.getNextJobId() }
     }
 
     @Test
@@ -775,15 +784,14 @@ class JobViewModelTest {
     }
 
     @Test
-    fun `saveJob syncs finalCost to tracker record when editing and tracker exists`() = runTest(testDispatcher) {
+    fun `saveJob edits finalCost independently without overwriting tracker record and sets manual override`() = runTest(testDispatcher) {
         val job = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 45L, finalCost = 1000)
         coEvery { repository.getJobById(45L) } returns job
+        coEvery { repository.getJobByIdIncludingDeleted(45L) } returns job
         val trackerInfo = ChipLevelInfo(jobId = 45L, tmJobId = "TM-45", tmCost = 500, finalCost = 1000, workDone = "Done", tmStatus = "Not Marked")
         coEvery { chipLevelRepo.getChipLevelInfo(45L) } returns trackerInfo
-        val savedTrackerSlot = slot<ChipLevelInfo>()
-        coEvery { chipLevelRepo.saveChipLevelInfo(capture(savedTrackerSlot)) } just Runs
-        coEvery { repository.uploadChipLevelInfo(any()) } just Runs
-        coEvery { manageJobUseCase.updateJob(any()) } just Runs
+        val updatedJobSlot = slot<Job>()
+        coEvery { manageJobUseCase.updateJob(capture(updatedJobSlot)) } just Runs
         coEvery { repository.insertEvent(any()) } just Runs
         coEvery { repository.saveCustomer(any()) } just Runs
         coEvery { repository.getNextJobId() } returns 46L
@@ -792,19 +800,21 @@ class JobViewModelTest {
         advanceUntilIdle()
 
         viewModel.onFinalCostChange("2500")
+        assertTrue(viewModel.jobFormUiState.value.finalCostManualOverride)
         viewModel.saveJob {}
         advanceUntilIdle()
 
-        assertEquals(2500, savedTrackerSlot.captured.finalCost)
-        coVerify(exactly = 1) { repository.uploadChipLevelInfo(savedTrackerSlot.captured) }
+        assertEquals(2500, updatedJobSlot.captured.finalCost)
+        assertTrue(updatedJobSlot.captured.finalCostManualOverride)
+        verify(exactly = 0) { chipLevelRepo.saveChipLevelInfo(any()) }
+        coVerify(exactly = 0) { repository.uploadChipLevelInfo(any()) }
     }
 
     @Test
-    fun `adding an item updates estimatedCost and finalCost when unedited`() = runTest(testDispatcher) {
+    fun `adding an item updates finalCost when it follows line items`() = runTest(testDispatcher) {
         viewModel.resetForm()
         advanceUntilIdle()
 
-        assertFalse(viewModel.jobFormUiState.value.estimateEdited)
         assertFalse(viewModel.jobFormUiState.value.finalCostEdited)
 
         val spare = com.example.jobsheetbook.domain.models.LineItem(
@@ -819,52 +829,11 @@ class JobViewModelTest {
         val state = viewModel.jobFormUiState.value
         assertEquals(500, state.serviceCharge)
         assertEquals(5500, state.itemTotal)
-        assertEquals(5500, state.estimatedCost)
         assertEquals(5500, state.finalCost)
     }
 
     @Test
-    fun `editing estimatedCost stops it from following future line item changes and reset restores following`() = runTest(testDispatcher) {
-        viewModel.resetForm()
-        advanceUntilIdle()
-
-        val spare = com.example.jobsheetbook.domain.models.LineItem(
-            catalogId = "display_change",
-            name = "Display change",
-            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
-            quantity = 1,
-            unitPrice = 5000
-        )
-        viewModel.addLineItem(spare)
-        assertEquals(5500, viewModel.jobFormUiState.value.estimatedCost)
-
-        viewModel.onEstimatedCostChange("6000")
-        assertTrue(viewModel.jobFormUiState.value.estimateEdited)
-        assertEquals(6000, viewModel.jobFormUiState.value.estimatedCost)
-
-        val service = com.example.jobsheetbook.domain.models.LineItem(
-            catalogId = "os_install",
-            name = "OS install",
-            kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE,
-            quantity = 1,
-            unitPrice = 600
-        )
-        viewModel.addLineItem(service)
-
-        // Total is 5000 + 600 + 500 = 6100
-        val stateAfterSecondItem = viewModel.jobFormUiState.value
-        assertEquals(6100, stateAfterSecondItem.itemTotal)
-        assertEquals(6000, stateAfterSecondItem.estimatedCost) // Stopped following
-        assertEquals(6100, stateAfterSecondItem.finalCost) // Continues following
-
-        viewModel.resetEstimatedCostToTotal()
-        val stateAfterReset = viewModel.jobFormUiState.value
-        assertFalse(stateAfterReset.estimateEdited)
-        assertEquals(6100, stateAfterReset.estimatedCost)
-    }
-
-    @Test
-    fun `editing finalCost stops following and reset restores following, and tracker row locks finalCost`() = runTest(testDispatcher) {
+    fun `editing finalCost stops following, reset restores following, and tracker row allows manual override`() = runTest(testDispatcher) {
         viewModel.resetForm()
         advanceUntilIdle()
 
@@ -899,7 +868,7 @@ class JobViewModelTest {
         assertFalse(viewModel.jobFormUiState.value.finalCostEdited)
         assertEquals(6100, viewModel.jobFormUiState.value.finalCost)
 
-        // Now test tracker row locking
+        // Now test tracker row allows manual override and does not lock Final Cost
         val trackerJob = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 99L, finalCost = 3000)
         coEvery { repository.getJobById(99L) } returns trackerJob
         val trackerInfo = ChipLevelInfo(jobId = 99L, tmJobId = "TM-99", tmCost = 1000, finalCost = 3000, workDone = "Replaced chip", tmStatus = "In Hand")
@@ -910,12 +879,37 @@ class JobViewModelTest {
 
         val loadedState = viewModel.jobFormUiState.value
         assertTrue(loadedState.hasTrackerRow)
-        assertTrue(loadedState.isFinalCostReadOnly)
+        assertFalse(loadedState.isFinalCostReadOnly)
         assertEquals(3000, loadedState.finalCost)
 
-        // Adding an item should NOT change finalCost when hasTrackerRow is true
+        // Adding an item should NOT overwrite tracker finalCost while linked to tracker
         viewModel.addLineItem(spare)
         assertEquals(3000, viewModel.jobFormUiState.value.finalCost)
+
+        // Editing finalCost on a tracker job enables manual override and accepts any value (even 0)
+        viewModel.onFinalCostChange("4200")
+        assertTrue(viewModel.jobFormUiState.value.finalCostManualOverride)
+        assertEquals(4200, viewModel.jobFormUiState.value.finalCost)
+
+        // Disabling manual override restores linked tracker finalCost
+        viewModel.setFinalCostManualOverride(false)
+        assertFalse(viewModel.jobFormUiState.value.finalCostManualOverride)
+        assertEquals(3000, viewModel.jobFormUiState.value.finalCost)
+    }
+
+    @Test
+    fun `delivered and return jobs keep finalCost editable`() = runTest(testDispatcher) {
+        val deliveredJob = mockJob(JobStatus.DELIVERED).copy(jobId = 105L, finalCost = 1800)
+        coEvery { repository.getJobById(105L) } returns deliveredJob
+        coEvery { chipLevelRepo.getChipLevelInfo(105L) } returns null
+
+        viewModel.loadJobForEditing(105L)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.jobFormUiState.value.isTerminalStatus)
+        assertFalse(viewModel.jobFormUiState.value.isFinalCostReadOnly)
+        viewModel.onFinalCostChange("2100")
+        assertEquals(2100, viewModel.jobFormUiState.value.finalCost)
     }
 
     @Test
@@ -937,7 +931,6 @@ class JobViewModelTest {
         )
         val jobWithItems = mockJob(JobStatus.RECEIVED).copy(
             jobId = 50L,
-            estimatedCost = 5500, // matches total
             finalCost = 6000, // differs from total (5500)
             remarks = "Display change | Customer needs it today",
             lineItems = listOf(item, sc)
@@ -951,7 +944,6 @@ class JobViewModelTest {
         val stateWithItems = viewModel.jobFormUiState.value
         assertEquals(1, stateWithItems.lineItems.size)
         assertEquals(500, stateWithItems.serviceCharge)
-        assertFalse(stateWithItems.estimateEdited) // 5500 == 5500
         assertTrue(stateWithItems.finalCostEdited) // 6000 != 5500
         assertTrue(stateWithItems.serviceChargeEdited)
         assertEquals("Customer needs it today", stateWithItems.remarks)
@@ -959,7 +951,6 @@ class JobViewModelTest {
         // Job without line items (old job)
         val oldJob = mockJob(JobStatus.RECEIVED).copy(
             jobId = 51L,
-            estimatedCost = 4000,
             finalCost = 4000,
             remarks = "Old style remarks with pipe | intact",
             lineItems = emptyList()
@@ -973,7 +964,6 @@ class JobViewModelTest {
         val stateOldJob = viewModel.jobFormUiState.value
         assertTrue(stateOldJob.lineItems.isEmpty())
         assertEquals(0, stateOldJob.serviceCharge)
-        assertTrue(stateOldJob.estimateEdited)
         assertTrue(stateOldJob.finalCostEdited)
         assertFalse(stateOldJob.serviceChargeEdited)
         assertEquals("Old style remarks with pipe | intact", stateOldJob.remarks)
@@ -1110,5 +1100,235 @@ class JobViewModelTest {
         coVerify(exactly = 1) { repository.permanentlyDeleteJob(123L) }
         verify(exactly = 0) { chipLevelRepo.permanentlyDeleteChipLevelInfo(123L) }
         verify(exactly = 0) { partsOrderRepo.clearState(123L) }
+    }
+
+    @Test
+    fun `ensureFormInitialized preserves unsaved edits, brand selection, and captured images on re-entry`() = runTest(testDispatcher) {
+        coEvery { repository.peekNextJobId() } returns 70L
+
+        // New job initial entry
+        viewModel.ensureFormInitialized(null)
+        advanceUntilIdle()
+        viewModel.onCustomerNameChange("Alice")
+        viewModel.onBrandChipSelect("Dell")
+        val mockUri = mockk<android.net.Uri>(relaxed = true)
+        viewModel.addCapturedImage(mockUri)
+
+        // Simulate returning from CameraScreen (re-triggers LaunchedEffect(null))
+        viewModel.ensureFormInitialized(null)
+        advanceUntilIdle()
+
+        assertEquals("Alice", viewModel.jobFormUiState.value.customerName)
+        assertEquals("Dell", viewModel.jobFormUiState.value.selectedBrand)
+        assertEquals("Dell", viewModel.jobFormUiState.value.make)
+        assertEquals(listOf(mockUri), viewModel.jobFormUiState.value.capturedImageUris)
+
+        // Edit job initial entry
+        val existing = mockJob(JobStatus.IN_PROGRESS).copy(jobId = 80L, customerName = "Bob", make = "HP")
+        coEvery { repository.getJobById(80L) } returns existing
+        coEvery { chipLevelRepo.getChipLevelInfo(80L) } returns null
+
+        viewModel.ensureFormInitialized(80L)
+        advanceUntilIdle()
+        viewModel.onCustomerNameChange("Bob Updated")
+        viewModel.onBrandChipSelect("Others")
+        viewModel.onMakeChange("Custom Brand")
+        viewModel.addCapturedImage(mockUri)
+
+        // Simulate returning from CameraScreen (re-triggers LaunchedEffect(80L))
+        viewModel.ensureFormInitialized(80L)
+        advanceUntilIdle()
+
+        assertEquals("Bob Updated", viewModel.jobFormUiState.value.customerName)
+        assertEquals("Others", viewModel.jobFormUiState.value.selectedBrand)
+        assertTrue(viewModel.jobFormUiState.value.showCustomBrand)
+        assertEquals("Custom Brand", viewModel.jobFormUiState.value.make)
+        assertEquals(listOf(mockUri), viewModel.jobFormUiState.value.capturedImageUris)
+    }
+
+    @Test
+    fun `loadJobForEditing preserves remarks when job has only serviceCharge lineItem`() = runTest(testDispatcher) {
+        val scOnly = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = null,
+            name = "Service charge",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SERVICE_CHARGE,
+            quantity = 1,
+            unitPrice = 500
+        )
+        val job = mockJob(JobStatus.RECEIVED).copy(
+            jobId = 81L,
+            customerPhone = "9876543210",
+            customerName = "Service Only",
+            remarks = "Hinge cracked near left corner",
+            finalCost = 500,
+            lineItems = listOf(scOnly)
+        )
+        coEvery { repository.getJobById(81L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(81L) } returns null
+
+        viewModel.loadJobForEditing(81L)
+        advanceUntilIdle()
+
+        val state = viewModel.jobFormUiState.value
+        assertEquals(500, state.serviceCharge)
+        assertTrue(state.lineItems.isEmpty())
+        assertEquals("Hinge cracked near left corner", state.remarks)
+    }
+
+    @Test
+    fun `saveJob does not resurrect concurrently soft-deleted job when editing`() = runTest(testDispatcher) {
+        val activeJob = mockJob(JobStatus.IN_PROGRESS).copy(jobId = 82L, customerName = "Sam")
+        coEvery { repository.getJobById(82L) } returns activeJob
+        coEvery { chipLevelRepo.getChipLevelInfo(82L) } returns null
+
+        viewModel.loadJobForEditing(82L)
+        advanceUntilIdle()
+
+        // Job gets soft-deleted concurrently before saveJob runs
+        coEvery { repository.getJobByIdIncludingDeleted(82L) } returns activeJob.copy(isDeleted = true)
+
+        var completed = false
+        viewModel.saveJob { completed = true }
+        advanceUntilIdle()
+
+        assertFalse(completed)
+        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+    }
+
+    @Test
+    fun `customerPhone lookup does not overwrite customerName while editing existing job`() = runTest(testDispatcher) {
+        val job = mockJob(JobStatus.IN_PROGRESS).copy(
+            jobId = 83L,
+            customerPhone = "9876543210",
+            customerName = "Job Specific Name"
+        )
+        coEvery { repository.getJobById(83L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(83L) } returns null
+        coEvery { repository.getCustomerByPhone("9876543210") } returns CustomerEntity("9876543210", "Different Stored Name")
+
+        viewModel.loadJobForEditing(83L)
+        advanceTimeBy(600)
+        advanceUntilIdle()
+
+        assertEquals("Job Specific Name", viewModel.jobFormUiState.value.customerName)
+    }
+
+    @Test
+    fun `jobIdInput validator allows custom display IDs and flags permanently deleted numeric IDs`() = runTest(testDispatcher) {
+        coEvery { repository.getJobByIdIncludingDeleted(123L) } returns mockJob(JobStatus.RECEIVED).copy(jobId = 123L)
+        coEvery { repository.isPermanentlyDeleted(123L) } returns false
+        coEvery { repository.isPermanentlyDeleted(124L) } returns true
+
+        viewModel.resetForm(fetchNextId = false)
+        viewModel.onJobIdChange("INV-123")
+        advanceTimeBy(600)
+        advanceUntilIdle()
+        assertNull(viewModel.jobFormUiState.value.jobIdError)
+
+        viewModel.onJobIdChange("D-00124")
+        advanceTimeBy(600)
+        advanceUntilIdle()
+        assertNotNull(viewModel.jobFormUiState.value.jobIdError)
+    }
+
+    @Test
+    fun `editing jobIdInput to a new D-prefixed ID persists displayJobId`() = runTest(testDispatcher) {
+        val job = mockJob(JobStatus.RECEIVED).copy(jobId = 84L, customerPhone = "9876543210", customerName = "Alex")
+        coEvery { repository.getJobById(84L) } returns job
+        coEvery { repository.getJobByIdIncludingDeleted(84L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(84L) } returns null
+        val updateSlot = slot<Job>()
+        coEvery { manageJobUseCase.updateJob(capture(updateSlot)) } just Runs
+
+        viewModel.loadJobForEditing(84L)
+        advanceUntilIdle()
+        viewModel.onJobIdChange("D-99999")
+        viewModel.saveJob {}
+        advanceUntilIdle()
+
+        assertEquals(84L, updateSlot.captured.jobId)
+        assertEquals("D-99999", updateSlot.captured.displayJobId)
+    }
+
+    @Test
+    fun `saveJob ignores double tap while in flight`() = runTest(testDispatcher) {
+        coEvery { repository.getNextJobId() } returns 85L
+        coEvery { repository.getJobByIdIncludingDeleted(any()) } returns null
+        coEvery { repository.isPermanentlyDeleted(any()) } returns false
+        coEvery { manageJobUseCase.saveJob(any()) } coAnswers {
+            kotlinx.coroutines.delay(500)
+            85L
+        }
+
+        viewModel.resetForm(fetchNextId = false)
+        viewModel.onJobIdChange("D-00085")
+        viewModel.onCustomerPhoneChange("9876543210")
+        viewModel.onCustomerNameChange("Double Tap")
+
+        var callbackCount = 0
+        viewModel.saveJob { callbackCount++ }
+        viewModel.saveJob { callbackCount++ }
+        advanceUntilIdle()
+
+        assertEquals(1, callbackCount)
+        coVerify(exactly = 1) { manageJobUseCase.saveJob(any()) }
+        assertFalse(viewModel.jobFormUiState.value.isSaving)
+    }
+
+    @Test
+    fun `disabling manual override resets finalCost to serviceCharge when regular lineItems are empty`() = runTest(testDispatcher) {
+        viewModel.resetForm(fetchNextId = false)
+        viewModel.onServiceChargeChange(500)
+        viewModel.setFinalCostManualOverride(true)
+        viewModel.onFinalCostChange("1200")
+        assertEquals(1200, viewModel.jobFormUiState.value.finalCost)
+        assertTrue(viewModel.jobFormUiState.value.finalCostManualOverride)
+
+        viewModel.setFinalCostManualOverride(false)
+        assertFalse(viewModel.jobFormUiState.value.finalCostManualOverride)
+        assertFalse(viewModel.jobFormUiState.value.finalCostEdited)
+        assertEquals(500, viewModel.jobFormUiState.value.finalCost)
+    }
+
+    @Test
+    fun `resolveChipLevelPrefill does not overwrite with manual job finalCost when manual override is active`() {
+        val jobWithTracker = mockJob(JobStatus.CHIP_LEVEL).copy(
+            jobId = 106L,
+            finalCost = 3500,
+            finalCostManualOverride = true
+        )
+        val existingInfo = ChipLevelInfo(jobId = 106L, tmJobId = "TM-106", tmCost = 900, finalCost = 2000, workDone = "IC")
+        assertEquals(2000, viewModel.resolveChipLevelPrefill(jobWithTracker, existingInfo).finalCost)
+        assertEquals(0, viewModel.resolveChipLevelPrefill(jobWithTracker, null).finalCost)
+    }
+
+    @Test
+    fun `updateJobStatus ignores soft-deleted job`() = runTest(testDispatcher) {
+        val deletedJob = mockJob(JobStatus.RECEIVED).copy(isDeleted = true)
+
+        viewModel.updateJobStatus(deletedJob, JobStatus.READY.value, "Note")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 0) { notificationStateRepo.resetState(any()) }
+        assertNull(viewModel.pendingStatusTransition.value)
+    }
+
+    @Test
+    fun `customerPhone auto-fill clears stale name when phone changes to unknown number`() = runTest(testDispatcher) {
+        coEvery { repository.getCustomerByPhone("9876543210") } returns
+            com.example.jobsheetbook.data.local.entities.CustomerEntity("9876543210", "Alice")
+        coEvery { repository.getCustomerByPhone("9999999999") } returns null
+
+        viewModel.resetForm(fetchNextId = false)
+        viewModel.onCustomerPhoneChange("9876543210")
+        advanceTimeBy(600)
+        advanceUntilIdle()
+        assertEquals("Alice", viewModel.jobFormUiState.value.customerName)
+
+        viewModel.onCustomerPhoneChange("9999999999")
+        advanceTimeBy(600)
+        advanceUntilIdle()
+        assertEquals("", viewModel.jobFormUiState.value.customerName)
     }
 }

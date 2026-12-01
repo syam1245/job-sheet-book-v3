@@ -58,6 +58,22 @@ object PhoneNormalizer {
         }
     }
 
+    /**
+     * Normalizes a search query only when it explicitly looks like a phone number
+     * (starts with '+' or contains phone formatting separators), so bare 11/12-digit
+     * serial numbers or numeric IDs are not rewritten.
+     */
+    fun normalizeSearchQuery(query: String): String {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return ""
+        val looksLikePhone = trimmed.startsWith("+") || trimmed.any { it in ALLOWED_CHARS }
+        if (!looksLikePhone) return trimmed
+        return when (val res = normalize(trimmed)) {
+            is Result.Valid -> res.stored
+            else -> trimmed
+        }
+    }
+
     private fun resolveStoredDigits(stored: String?): String? {
         if (stored.isNullOrBlank()) return null
         when (val res = normalize(stored)) {

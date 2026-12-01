@@ -44,8 +44,7 @@ class ChipLevelViewModel @Inject constructor(
 
     private fun isAtTechMech(status: JobStatus): Boolean =
         status == JobStatus.CHIP_LEVEL ||
-        status == JobStatus.SENT_OUT ||
-        status == JobStatus.RETURNED_AWAITING_DELIVERY
+        status == JobStatus.SENT_OUT
 
     private val _techMechEnquiryState = MutableStateFlow<TechMechEnquiryState?>(null)
     val techMechEnquiryState: StateFlow<TechMechEnquiryState?> = _techMechEnquiryState.asStateFlow()

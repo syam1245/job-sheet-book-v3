@@ -25,13 +25,13 @@ fun JobEntity.toDomain(): Job {
         jobTypes = this.jobTypes,
         dueDate = this.dueDate,
         pendingReason = this.pendingReason,
-        estimatedCost = this.estimatedCost,
         finalCost = this.finalCost,
         lastModified = this.lastModified,
         isDeleted = this.isDeleted,
         displayJobId = this.displayJobId,
         isArchived = this.isArchived,
-        lineItems = this.lineItems
+        lineItems = this.lineItems,
+        finalCostManualOverride = this.finalCostManualOverride
     )
 }
 
@@ -53,12 +53,12 @@ fun Job.toEntity(): JobEntity {
         jobTypes = this.jobTypes,
         dueDate = this.dueDate,
         pendingReason = this.pendingReason,
-        estimatedCost = this.estimatedCost,
         finalCost = this.finalCost,
         lastModified = this.lastModified,
         isDeleted = this.isDeleted,
         displayJobId = this.displayJobId,
         isArchived = this.isArchived,
-        lineItems = this.lineItems
+        lineItems = this.lineItems,
+        finalCostManualOverride = this.finalCostManualOverride
     )
 }

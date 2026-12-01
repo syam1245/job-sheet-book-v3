@@ -33,6 +33,7 @@ class PartsOrderRepository @Inject constructor(
     // Firestore collection and integrating it into FirestoreSyncManager. Tracked in TECH_DEBT.md.
     private val prefs: SharedPreferences = context.getSharedPreferences("parts_order_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
+    private val lock = Any()
 
     // NOTE: We do NOT use OnSharedPreferenceChangeListener here.
     // saveState/clearState already update _partsData in-memory directly (O(1)),
@@ -60,11 +61,13 @@ class PartsOrderRepository @Inject constructor(
     }
 
     fun saveState(state: PartsOrderState) {
-        prefs.edit().putString("parts_${state.jobId}", gson.toJson(state)).apply()
-        // O(1) in-memory update — no full re-scan
-        val current = _partsData.value.toMutableMap()
-        current[state.jobId] = state
-        _partsData.value = current
+        synchronized(lock) {
+            prefs.edit().putString("parts_${state.jobId}", gson.toJson(state)).apply()
+            // O(1) in-memory update — no full re-scan
+            val current = _partsData.value.toMutableMap()
+            current[state.jobId] = state
+            _partsData.value = current
+        }
     }
 
     fun getState(jobId: Long): PartsOrderState? {
@@ -72,11 +75,13 @@ class PartsOrderRepository @Inject constructor(
     }
 
     fun clearState(jobId: Long) {
-        prefs.edit().remove("parts_$jobId").apply()
-        // O(1) in-memory removal
-        val current = _partsData.value.toMutableMap()
-        current.remove(jobId)
-        _partsData.value = current
+        synchronized(lock) {
+            prefs.edit().remove("parts_$jobId").apply()
+            // O(1) in-memory removal
+            val current = _partsData.value.toMutableMap()
+            current.remove(jobId)
+            _partsData.value = current
+        }
     }
 
     /**
@@ -90,19 +95,25 @@ class PartsOrderRepository @Inject constructor(
     }
 
     fun markOrdered(jobId: Long) {
-        getState(jobId)?.let { state ->
-            saveState(state.copy(orderStatus = "Ordered", orderedAt = System.currentTimeMillis()))
+        synchronized(lock) {
+            getState(jobId)?.let { state ->
+                saveState(state.copy(orderStatus = "Ordered", orderedAt = System.currentTimeMillis()))
+            }
         }
     }
 
     fun markArrived(jobId: Long) {
-        getState(jobId)?.let { state ->
-            saveState(state.copy(orderStatus = "Arrived", arrivedAt = System.currentTimeMillis()))
+        synchronized(lock) {
+            getState(jobId)?.let { state ->
+                saveState(state.copy(orderStatus = "Arrived", arrivedAt = System.currentTimeMillis()))
+            }
         }
     }
 
     fun confirmOrder(jobId: Long) {
-        val current = getState(jobId) ?: return
-        saveState(current.copy(confirmedOrder = true))
+        synchronized(lock) {
+            val current = getState(jobId) ?: return
+            saveState(current.copy(confirmedOrder = true))
+        }
     }
 }

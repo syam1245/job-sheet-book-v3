@@ -23,13 +23,13 @@ data class Job(
     val jobTypes: List<String>,
     val dueDate: Long?,
     val pendingReason: String,
-    val estimatedCost: Int,
     val finalCost: Int,
     val lastModified: Long,
     val isDeleted: Boolean,
     val displayJobId: String?,
     val isArchived: Boolean,
-    val lineItems: List<LineItem> = emptyList()
+    val lineItems: List<LineItem> = emptyList(),
+    val finalCostManualOverride: Boolean = false
 ) {
     val displayId: String
         get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format("D-%05d", jobId)

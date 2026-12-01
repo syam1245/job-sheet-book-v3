@@ -83,11 +83,7 @@ fun JobSheetNavGraph(navController: NavHostController) {
                 
                 val jobId = parentEntry.arguments?.getString("jobId")?.toLongOrNull()
                 LaunchedEffect(jobId) {
-                    if (jobId != null) {
-                        viewModel.loadJobForEditing(jobId)
-                    } else {
-                        viewModel.resetForm()
-                    }
+                    viewModel.ensureFormInitialized(jobId)
                 }
                 
                 EntryFormScreen(
@@ -101,12 +97,17 @@ fun JobSheetNavGraph(navController: NavHostController) {
                                 if (!popped) {
                                     navController.navigate(Screen.Dashboard.route) {
                                         popUpTo(Screen.EntryFlow.route) { inclusive = true }
+                                        launchSingleTop = true
                                     }
                                 }
                             }
                         } else {
-                            navController.navigate(Screen.Dashboard.route) {
-                                popUpTo(Screen.EntryFlow.route) { inclusive = true }
+                            val popped = navController.popBackStack(Screen.Dashboard.route, false)
+                            if (!popped) {
+                                navController.navigate(Screen.Dashboard.route) {
+                                    popUpTo(Screen.EntryFlow.route) { inclusive = true }
+                                    launchSingleTop = true
+                                }
                             }
                         }
                     },
