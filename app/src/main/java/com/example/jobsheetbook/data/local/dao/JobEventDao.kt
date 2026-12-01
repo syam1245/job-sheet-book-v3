@@ -12,6 +12,9 @@ interface JobEventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvents(events: List<JobEventEntity>)
 
+    @Query("DELETE FROM job_events")
+    suspend fun deleteAllEvents()
+
     @Query("SELECT * FROM job_events WHERE jobId = :jobId AND isDeleted = 0 ORDER BY timestamp DESC")
     fun getEventsForJob(jobId: Long): Flow<List<JobEventEntity>>
 

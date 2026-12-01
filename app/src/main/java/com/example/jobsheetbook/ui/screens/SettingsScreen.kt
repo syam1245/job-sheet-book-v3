@@ -328,10 +328,100 @@ fun SettingsScreen(
                 }
             }
             // ── Data & Backups Card ──
-            var showDatabaseExportDialog by remember { mutableStateOf(false) }
             var showCustomerExportDialog by remember { mutableStateOf(false) }
             var showRangeReportDialog by remember { mutableStateOf(false) }
+            var showRestoreConfirmDialog by remember { mutableStateOf<android.net.Uri?>(null) }
+            var isSnapshotting by remember { mutableStateOf(false) }
             val context = androidx.compose.ui.platform.LocalContext.current
+            
+            var dbSize by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                dbSize = viewModel.getLocalDbSize(context)
+            }
+
+            val restoreLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    showRestoreConfirmDialog = uri
+                }
+            }
+
+            var isRestoring by remember { mutableStateOf(false) }
+
+            if (showRestoreConfirmDialog != null) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { if (!isRestoring) showRestoreConfirmDialog = null },
+                    title = { Text("Restore Database") },
+                    text = { Text("Are you sure you want to restore? This will wipe the current local database AND cloud data, and replace it with the selected backup file.") },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                val uri = showRestoreConfirmDialog
+                                // Keep dialog open while restoring, but update state
+                                isRestoring = true
+                                if (uri != null) {
+                                    try {
+                                        val inputStream = context.contentResolver.openInputStream(uri)
+                                        if (inputStream != null) {
+                                            val tempFile = java.io.File.createTempFile("restore", ".json", context.cacheDir)
+                                            tempFile.outputStream().use { output ->
+                                                inputStream.use { input ->
+                                                    input.copyTo(output)
+                                                }
+                                            }
+                                            viewModel.restoreDatabaseFromBackup(
+                                                file = tempFile,
+                                                onComplete = {
+                                                    isRestoring = false
+                                                    showRestoreConfirmDialog = null
+                                                    coroutineScope.launch {
+                                                        dbSize = viewModel.getLocalDbSize(context)
+                                                        snackbarHostState.showSnackbar("Database restored and synced successfully!")
+                                                    }
+                                                },
+                                                onError = { errorMsg ->
+                                                    isRestoring = false
+                                                    showRestoreConfirmDialog = null
+                                                    coroutineScope.launch {
+                                                        snackbarHostState.showSnackbar(errorMsg)
+                                                    }
+                                                }
+                                            )
+                                        } else {
+                                            isRestoring = false
+                                            showRestoreConfirmDialog = null
+                                        }
+                                    } catch (e: Exception) {
+                                        isRestoring = false
+                                        showRestoreConfirmDialog = null
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("Error picking file: ${e.message}")
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isRestoring
+                        ) {
+                            if (isRestoring) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Restoring...", color = MaterialTheme.colorScheme.error)
+                            } else {
+                                Text("Confirm Restore", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showRestoreConfirmDialog = null },
+                            enabled = !isRestoring
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -346,30 +436,123 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.SaveAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SaveAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Data & Backups",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        
                         Text(
-                            text = "Data & Backups",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "Size: $dbSize",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
                     OutlinedButton(
-                        onClick = { showDatabaseExportDialog = true },
+                        onClick = {
+                            isSnapshotting = true
+                            viewModel.saveLocalSnapshotToDocuments(
+                                context = context,
+                                onComplete = { path ->
+                                    isSnapshotting = false
+                                    dbSize = viewModel.getLocalDbSize(context)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Saved to $path")
+                                    }
+                                },
+                                onError = { errorMsg ->
+                                    isSnapshotting = false
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Snapshot failed: $errorMsg")
+                                    }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !isSnapshotting
+                    ) {
+                        if (isSnapshotting) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Saving Snapshot...")
+                        } else {
+                            Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Save Local Snapshot to Documents")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.exportDatabase(
+                                scope = "Full History",
+                                format = "JSON",
+                                onComplete = { file ->
+                                    shareExportedFile(context, file, "JSON")
+                                },
+                                onError = { errorMsg ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(errorMsg)
+                                    }
+                                }
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Download Database Backup")
+                        Text("Export Full Database (JSON)")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.exportDatabase(
+                                scope = "Full History",
+                                format = "CSV",
+                                onComplete = { file ->
+                                    shareExportedFile(context, file, "CSV")
+                                },
+                                onError = { errorMsg ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(errorMsg)
+                                    }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Export Full Database (CSV)")
+                    }
+
+                    OutlinedButton(
+                        onClick = { restoreLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Restore Backup (JSON)")
                     }
 
                     OutlinedButton(
@@ -392,21 +575,6 @@ fun SettingsScreen(
                         Text("Generate Report by Date Range")
                     }
                 }
-            }
-
-            if (showDatabaseExportDialog) {
-                ExportDialog(
-                    title = "Export Database",
-                    scopeOptions = listOf("Active Only", "Full History"),
-                    formatOptions = listOf("CSV", "JSON"),
-                    onExport = { scope, format ->
-                        viewModel.exportDatabase(scope, format) { file ->
-                            shareExportedFile(context, file, format)
-                        }
-                        showDatabaseExportDialog = false
-                    },
-                    onDismiss = { showDatabaseExportDialog = false }
-                )
             }
 
             if (showCustomerExportDialog) {

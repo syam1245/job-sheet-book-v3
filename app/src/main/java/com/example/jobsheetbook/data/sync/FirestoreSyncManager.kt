@@ -540,6 +540,32 @@ class FirestoreSyncManager @Inject constructor(
         }
     }
 
+    suspend fun wipeCloudData() = syncMutex.withLock {
+        withContext(Dispatchers.IO) {
+            try {
+                // Delete Jobs
+                val jobs = firestore.collection("jobs").get().await()
+                deleteCloudDocuments(jobs.documents.map { it.reference })
+                
+                // Delete Customers
+                val customers = firestore.collection("customers").get().await()
+                deleteCloudDocuments(customers.documents.map { it.reference })
+                
+                // Delete ChipLevel
+                val chipLevels = firestore.collection("chiplevel_tracker").get().await()
+                deleteCloudDocuments(chipLevels.documents.map { it.reference })
+                
+                // Delete Job Events
+                val events = firestore.collectionGroup("job_events").get().await()
+                deleteCloudDocuments(events.documents.map { it.reference })
+                
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to wipe cloud data", e)
+                throw e
+            }
+        }
+    }
+
     suspend fun uploadJob(job: JobEntity) {
         if (jobDeletionDao.isPermanentlyDeleted(job.jobId)) {
             // A stale editor or queued upload must not resurrect a permanently deleted job.

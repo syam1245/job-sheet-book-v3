@@ -45,6 +45,9 @@ interface JobDao {
     @Query("SELECT * FROM jobs WHERE jobId = :jobId")
     suspend fun getJobByIdIncludingDeleted(jobId: Long): JobEntity?
 
+    @Query("DELETE FROM jobs")
+    suspend fun deleteAllJobs()
+
     @Query("""
         SELECT * FROM jobs
         WHERE isDeleted = 1

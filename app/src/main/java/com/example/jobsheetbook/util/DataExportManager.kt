@@ -1,15 +1,30 @@
 package com.example.jobsheetbook.util
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
+import androidx.room.withTransaction
+import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
+import com.example.jobsheetbook.data.local.entities.CustomerEntity
+import com.example.jobsheetbook.data.local.entities.JobEntity
+import com.example.jobsheetbook.data.local.entities.JobEventEntity
+import com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity
+import com.example.jobsheetbook.data.repository.ChipLevelInfo
 import com.example.jobsheetbook.data.repository.ChipLevelRepository
 import com.example.jobsheetbook.data.repository.PartsOrderRepository
+import com.example.jobsheetbook.data.repository.PartsOrderState
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,6 +50,7 @@ private fun exportTimestamp(): String = SimpleDateFormat(
 
 @Singleton
 class DataExportManager @Inject constructor(
+    private val appDatabase: AppDatabase,
     private val jobDao: JobDao,
     private val jobEventDao: JobEventDao,
     private val chipLevelRepo: ChipLevelRepository,
@@ -152,5 +168,164 @@ class DataExportManager @Inject constructor(
             file.writeText(sb.toString())
         }
         file
+    }
+
+    suspend fun restoreDatabase(file: File): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        try {
+            val jsonString = file.readText()
+            val type = object : TypeToken<Map<String, Any>>() {}.type
+            val map: Map<String, Any> = gson.fromJson(jsonString, type)
+
+            if (!map.containsKey("jobs")) {
+                throw IllegalArgumentException("Invalid backup file: Missing jobs data.")
+            }
+
+            val jobsJson = gson.toJson(map["jobs"])
+            val jobsType = object : TypeToken<List<JobEntity>>() {}.type
+            val jobs: List<JobEntity> = gson.fromJson(jobsJson, jobsType)
+
+            val eventsJson = gson.toJson(map["events"])
+            val eventsType = object : TypeToken<List<JobEventEntity>>() {}.type
+            val events: List<JobEventEntity> = gson.fromJson(eventsJson, eventsType) ?: emptyList()
+
+            val chipJson = gson.toJson(map["chip_level_info"])
+            val chipType = object : TypeToken<List<ChipLevelInfo>>() {}.type
+            val chips: List<ChipLevelInfo> = gson.fromJson(chipJson, chipType) ?: emptyList()
+
+            val partsJson = gson.toJson(map["parts_orders"])
+            val partsType = object : TypeToken<List<PartsOrderState>>() {}.type
+            val parts: List<PartsOrderState> = gson.fromJson(partsJson, partsType) ?: emptyList()
+
+            val customersMap = jobs.groupBy { job ->
+                if (job.customerPhone.isNotBlank()) "phone:${job.customerPhone}" else "walkin:${job.jobId}"
+            }
+            val now = System.currentTimeMillis()
+            val customersToInsert = customersMap.mapNotNull { (_, customerJobs) ->
+                val validJobs = customerJobs.sortedBy { it.createdAt }
+                if (validJobs.isEmpty()) return@mapNotNull null
+                val latestJob = validJobs.last()
+                val name = validJobs.maxByOrNull { it.createdAt }?.customerName ?: ""
+                val phone = latestJob.customerPhone
+                if (phone.isBlank()) return@mapNotNull null
+                CustomerEntity(phone, name, now, false)
+            }.distinctBy { it.phoneNumber }
+            
+            val maxJobId = jobs.maxOfOrNull { it.jobId } ?: 0L
+
+            appDatabase.withTransaction<Unit> {
+                // Delete current data
+                jobDao.deleteAllJobs()
+                jobEventDao.deleteAllEvents()
+                
+                // Also wipe customer and job sequence in Room
+                appDatabase.customerDao().deleteAllCustomers()
+                
+                val restoredJobs = jobs.map { it.copy(lastModified = now) }
+                if (restoredJobs.isNotEmpty()) {
+                    jobDao.insertJobs(restoredJobs)
+                }
+
+                val restoredEvents = events.map { it.copy(lastModified = now) }
+                if (restoredEvents.isNotEmpty()) {
+                    jobEventDao.insertEvents(restoredEvents)
+                }
+                
+                if (customersToInsert.isNotEmpty()) {
+                    appDatabase.customerDao().insertCustomers(customersToInsert)
+                }
+                
+                jobDao.saveJobIdSequence(JobIdSequenceEntity(JobIdSequenceEntity.SINGLETON_ID, maxJobId + 1))
+                
+                // Clear any pending sync deletion tombstones so we don't accidentally sync-delete restored items
+                appDatabase.jobDeletionDao().clearAll()
+            }
+            
+            // Wipe in-memory and SharedPreferences data
+            chipLevelRepo.deleteAllRecords()
+            partsOrderRepo.deleteAllStates()
+
+            for (chip in chips) {
+                chipLevelRepo.saveChipLevelInfo(chip.copy(lastSyncUpdate = now), preserveLastModified = true)
+            }
+
+            for (part in parts) {
+                partsOrderRepo.saveState(part)
+            }
+
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun getLocalDbSize(context: Context): String {
+        val dbFile = context.getDatabasePath("jobsheet_db")
+        val walFile = File(dbFile.path + "-wal")
+        val shmFile = File(dbFile.path + "-shm")
+
+        var totalBytes = 0L
+        if (dbFile.exists()) totalBytes += dbFile.length()
+        if (walFile.exists()) totalBytes += walFile.length()
+        if (shmFile.exists()) totalBytes += shmFile.length()
+
+        if (totalBytes == 0L) return "0 B"
+        val kb = totalBytes / 1024.0
+        val mb = kb / 1024.0
+        return if (mb >= 1.0) {
+            String.format(Locale.US, "%.2f MB", mb)
+        } else {
+            String.format(Locale.US, "%.2f KB", kb)
+        }
+    }
+
+    suspend fun saveLocalDbSnapshot(context: Context): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // 1. Force WAL checkpoint
+        appDatabase.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { cursor ->
+            if (cursor.moveToFirst()) {
+                val isBlocked = cursor.getInt(0)
+            }
+        }
+
+        val dbFile = context.getDatabasePath("jobsheet_db")
+        if (!dbFile.exists()) {
+            throw java.lang.IllegalStateException("Database file not found")
+        }
+
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val fileName = "JobSheetBook_snapshot_$timestamp.db"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val contentValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.sqlite3")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/JobSheetBook")
+            }
+
+            val uri = context.contentResolver.insert(MediaStore.Files.getContentUri("external"), contentValues)
+                ?: throw java.lang.IllegalStateException("Failed to create MediaStore entry")
+
+            context.contentResolver.openOutputStream(uri)?.use { output ->
+                FileInputStream(dbFile).use { input ->
+                    input.copyTo(output)
+                }
+            } ?: throw java.lang.IllegalStateException("Failed to open output stream")
+
+            return@withContext "Documents/JobSheetBook/$fileName"
+        } else {
+            // Fallback for API 24-28
+            val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+            val appDir = File(docsDir, "JobSheetBook")
+            if (!appDir.exists()) {
+                appDir.mkdirs()
+            }
+            val destFile = File(appDir, fileName)
+            FileInputStream(dbFile).use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            return@withContext "Documents/JobSheetBook/$fileName"
+        }
     }
 }

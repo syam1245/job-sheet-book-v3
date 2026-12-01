@@ -1312,13 +1312,61 @@ class JobViewModel @Inject constructor(
         chipLevelRepo.unregisterListener()
     }
 
-    fun exportDatabase(scope: String, format: String, onComplete: (java.io.File) -> Unit) {
+    fun exportDatabase(scope: String, format: String, onComplete: (java.io.File) -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
-            val exportScope = if (scope == "Active Only") ExportScope.ACTIVE_ONLY else ExportScope.FULL_HISTORY
-            val exportFormat = if (format == "JSON") ExportFormat.JSON else ExportFormat.CSV
-            val file = dataExportManager.exportDatabase(exportScope, exportFormat)
-            withContext(kotlinx.coroutines.Dispatchers.Main) {
-                onComplete(file)
+            _isSyncing.value = true
+            val syncResult = performSyncInternal()
+            if (!syncResult.success) {
+                _isSyncing.value = false
+                onError("Pre-export sync failed: ${syncResult.message}. Ensure internet connection to guarantee backup completeness.")
+                return@launch
+            }
+
+            try {
+                val exportScope = if (scope == "Active Only") ExportScope.ACTIVE_ONLY else ExportScope.FULL_HISTORY
+                val exportFormat = if (format == "JSON") ExportFormat.JSON else ExportFormat.CSV
+                val file = dataExportManager.exportDatabase(exportScope, exportFormat)
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onComplete(file)
+                }
+            } catch (e: Exception) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onError("Export failed: ${e.message}")
+                }
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    fun restoreDatabaseFromBackup(file: java.io.File, onComplete: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            try {
+                val restored = dataExportManager.restoreDatabase(file)
+                if (restored) {
+                    // Wipe the cloud data completely, then trigger a sync to push restored data
+                    repository.wipeCloudData()
+                    
+                    val syncResult = performSyncInternal()
+                    withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (syncResult.success) {
+                            onComplete()
+                        } else {
+                            onError("Restored locally, but cloud sync failed: ${syncResult.message}")
+                        }
+                    }
+                } else {
+                    withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onError("Failed to parse or restore from the backup file. File might be corrupted.")
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onError("Restore error: ${e.message}")
+                }
+            } finally {
+                _isSyncing.value = false
             }
         }
     }
@@ -1332,6 +1380,25 @@ class JobViewModel @Inject constructor(
                 onComplete(file)
             }
         }
+    }
+
+    fun saveLocalSnapshotToDocuments(context: android.content.Context, onComplete: (String) -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val dbPath = dataExportManager.saveLocalDbSnapshot(context)
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onComplete(dbPath)
+                }
+            } catch (e: Exception) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onError(e.localizedMessage ?: "Failed to save database snapshot")
+                }
+            }
+        }
+    }
+    
+    fun getLocalDbSize(context: android.content.Context): String {
+        return dataExportManager.getLocalDbSize(context)
     }
 
     fun resolveChipLevelPrefill(job: Job, existingInfo: ChipLevelInfo?): JobUiEvent.OpenChipLevelDialog {

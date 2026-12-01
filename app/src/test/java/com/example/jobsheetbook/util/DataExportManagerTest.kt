@@ -1,6 +1,7 @@
 package com.example.jobsheetbook.util
 
 import android.content.Context
+import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
 import com.example.jobsheetbook.data.local.entities.JobEntity
@@ -24,6 +25,7 @@ class DataExportManagerTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    private val appDatabase = mockk<AppDatabase>(relaxed = true)
     private val jobDao = mockk<JobDao>(relaxed = true)
     private val jobEventDao = mockk<JobEventDao>(relaxed = true)
     private val chipLevelRepo = mockk<ChipLevelRepository>(relaxed = true)
@@ -37,7 +39,7 @@ class DataExportManagerTest {
         every { context.getExternalFilesDir(any()) } returns null
         every { context.filesDir } returns tempFolder.root
         every { chipLevelRepo.chipLevelData } returns MutableStateFlow(emptyMap())
-        manager = DataExportManager(jobDao, jobEventDao, chipLevelRepo, partsOrderRepo, context)
+        manager = DataExportManager(appDatabase, jobDao, jobEventDao, chipLevelRepo, partsOrderRepo, context)
     }
 
     @Test

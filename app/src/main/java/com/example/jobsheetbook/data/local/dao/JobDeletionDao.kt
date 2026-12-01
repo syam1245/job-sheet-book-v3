@@ -22,4 +22,7 @@ interface JobDeletionDao {
 
     @Query("SELECT MAX(jobId) FROM job_deletions")
     suspend fun getMaxJobId(): Long?
+
+    @Query("DELETE FROM job_deletions")
+    suspend fun clearAll()
 }

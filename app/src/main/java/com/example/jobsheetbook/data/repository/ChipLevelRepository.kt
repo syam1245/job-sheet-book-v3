@@ -131,6 +131,13 @@ class ChipLevelRepository @Inject constructor(
         return _chipLevelData.value[jobId]
     }
 
+    fun deleteAllRecords() {
+        synchronized(lock) {
+            prefs.edit().clear().apply()
+            _chipLevelData.value = emptyMap()
+        }
+    }
+
     fun deleteChipLevelInfo(jobId: Long) {
         synchronized(lock) {
             // Write a tombstone to SharedPreferences so uploadChipLevel() can push isDeleted=true

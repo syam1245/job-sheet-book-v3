@@ -74,6 +74,13 @@ class PartsOrderRepository @Inject constructor(
         return _partsData.value[jobId]
     }
 
+    fun deleteAllStates() {
+        synchronized(lock) {
+            prefs.edit().clear().apply()
+            _partsData.value = emptyMap()
+        }
+    }
+
     fun clearState(jobId: Long) {
         synchronized(lock) {
             prefs.edit().remove("parts_$jobId").apply()

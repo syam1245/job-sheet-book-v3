@@ -29,4 +29,7 @@ interface CustomerDao {
 
     @Query("SELECT MAX(lastModified) FROM customers")
     suspend fun getMaxLastModified(): Long?
+
+    @Query("DELETE FROM customers")
+    suspend fun deleteAllCustomers()
 }

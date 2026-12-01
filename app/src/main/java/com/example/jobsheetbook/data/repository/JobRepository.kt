@@ -350,6 +350,10 @@ class JobRepository @Inject constructor(
 
     val lastSyncTime: StateFlow<Long?> = syncManager.lastSyncTime
 
+    suspend fun wipeCloudData() {
+        syncManager.wipeCloudData()
+    }
+
     suspend fun performManualSync(): SyncResult {
         return syncManager.performFullManualSync()
     }
