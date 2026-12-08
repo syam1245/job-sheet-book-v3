@@ -10,8 +10,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.jobsheetbook.data.local.dao.JobDao
-import com.example.jobsheetbook.data.local.dao.JobEventDao
-import com.example.jobsheetbook.data.local.entities.JobEventEntity
+import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
+import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 
@@ -20,7 +20,7 @@ class ArchiveWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
     private val jobDao: JobDao,
-    private val jobEventDao: JobEventDao
+    private val syncOutboxDao: SyncOutboxDao
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -28,41 +28,31 @@ class ArchiveWorker @AssistedInject constructor(
         val now = System.currentTimeMillis()
         val sevenDaysAgo = now - (7L * 24 * 60 * 60 * 1000L)
 
-        // Preserve pre-archive delivery/return timestamp for legacy jobs lacking a terminal event
-        // before markAsArchived bumps lastModified for cloud sync.
-        val legacyTerminal = jobDao.getTerminalJobsMissingEventBeforeArchive(sevenDaysAgo)
-        if (legacyTerminal.isNotEmpty()) {
-            jobEventDao.insertEvents(
-                legacyTerminal.map { job ->
-                    val desc = if (job.status == "Return") {
-                        "Return"
-                    } else {
-                        "Delivered (Final handover date & time)"
-                    }
-                    JobEventEntity(
-                        jobId = job.jobId,
-                        timestamp = job.lastModified,
-                        eventType = "STATUS_CHANGE",
-                        description = desc,
-                        lastModified = now
+        val archiveIds = jobDao.getJobIdsEligibleForArchive(sevenDaysAgo)
+        val archivedCount = jobDao.markJobsArchivedByIds(archiveIds, now)
+        if (archivedCount > 0) {
+            syncOutboxDao.upsertAll(
+                archiveIds.map { jobId ->
+                    SyncOutboxEntity(
+                        outboxKey = SyncOutboxEntity.jobKey(jobId),
+                        entityType = SyncOutboxEntity.TYPE_JOB,
+                        entityId = jobId.toString(),
+                        updatedAt = now
                     )
                 }
             )
-        }
 
-        val archivedCount = jobDao.markAsArchived(sevenDaysAgo, now)
-        if (archivedCount > 0) {
             val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(
                     Constraints.Builder()
                         .setRequiredNetworkType(NetworkType.CONNECTED)
                         .build()
                 )
-                .setInputData(workDataOf("force_sync" to true))
+                .setInputData(workDataOf("push_only" to true))
                 .build()
             androidx.work.WorkManager.getInstance(applicationContext).enqueueUniqueWork(
                 "sync_after_archive",
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                ExistingWorkPolicy.REPLACE,
                 syncRequest
             )
         }

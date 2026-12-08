@@ -12,12 +12,23 @@ import dagger.assisted.AssistedInject
 class SyncWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
-    private val syncManager: FirestoreSyncManager
+    private val syncManager: FirestoreSyncManager,
+    private val syncPreferences: SyncPreferences
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        val prefs = applicationContext.getSharedPreferences("sync_timestamps", Context.MODE_PRIVATE)
-        val lastAutoSync = prefs.getLong("last_auto_sync", 0L)
+        val pushOnly = inputData.getBoolean("push_only", false)
+        if (pushOnly) {
+            return try {
+                val pushResult = syncManager.pushPendingChanges()
+                if (pushResult.success) Result.success() else Result.retry()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Result.retry()
+            }
+        }
+
+        val lastAutoSync = syncPreferences.getLastAutoSync()
         val currentTime = System.currentTimeMillis()
         val forceSync = inputData.getBoolean("force_sync", false)
 
@@ -28,11 +39,9 @@ class SyncWorker @AssistedInject constructor(
         }
 
         return try {
-            // Include local changes so uploads that failed during a save are
-            // retried automatically, rather than waiting for a manual sync.
+            // Include pending local outbox changes and pull only incremental remote deltas.
             val syncResult = syncManager.performFullManualSync()
             if (!syncResult.success) return Result.retry()
-            prefs.edit().putLong("last_auto_sync", currentTime).apply()
             Result.success()
         } catch (e: Exception) {
             if (e is CancellationException) throw e

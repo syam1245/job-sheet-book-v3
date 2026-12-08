@@ -33,10 +33,10 @@ class DailyReportGenerator {
         val dateStr = dateFormat.format(today)
         val dayStr = dayFormat.format(today)
 
-        val jobsReceived = jobDao.getJobsCreatedToday(startOfDay, endOfDay)
-        val jobsReady = jobDao.getAllReadyJobs()
-        val jobsDelivered = jobDao.getJobsDeliveredToday(startOfDay, endOfDay)
-        val jobsChipLevel = jobDao.getJobsSentToChipLevelToday(startOfDay, endOfDay)
+        val jobsReceived = jobDao.getJobsCreatedToday(startOfDay, endOfDay).sortedBy { it.jobId }
+        val jobsReady = jobDao.getAllReadyJobs().sortedBy { it.jobId }
+        val jobsDelivered = jobDao.getJobsDeliveredToday(startOfDay, endOfDay).sortedBy { it.jobId }
+        val jobsChipLevel = jobDao.getJobsSentToChipLevelToday(startOfDay, endOfDay).sortedBy { it.jobId }
 
         val sb = java.lang.StringBuilder()
         sb.appendLine("$dateStr — $dayStr")
@@ -137,27 +137,38 @@ class DailyReportGenerator {
         startDate: Long,
         endDate: Long
     ): String {
-        // DatePicker returns UTC midnight for the selected dates.
-        // We must extract the year/month/day in UTC and apply it to a local Calendar.
-        val startUtc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = startDate }
+        // DatePicker supplies UTC-midnight instants. Extract those selected calendar
+        // dates in UTC, then build fresh local calendars for the database timestamps.
+        val utc = TimeZone.getTimeZone("UTC")
+        val startUtc = Calendar.getInstance(utc).apply { timeInMillis = startDate }
+        val endUtc = Calendar.getInstance(utc).apply { timeInMillis = endDate }
         val startCal = Calendar.getInstance().apply {
+            clear()
             set(startUtc.get(Calendar.YEAR), startUtc.get(Calendar.MONTH), startUtc.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
-            set(Calendar.MILLISECOND, 0)
         }
-
-        val endUtc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = endDate }
         val endCal = Calendar.getInstance().apply {
+            clear()
             set(endUtc.get(Calendar.YEAR), endUtc.get(Calendar.MONTH), endUtc.get(Calendar.DAY_OF_MONTH), 23, 59, 59)
             set(Calendar.MILLISECOND, 999)
         }
-
         val startOfRange = startCal.timeInMillis
         val endOfRange = endCal.timeInMillis
 
         val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
         val timestampFormat = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+        val dayCal = Calendar.getInstance()
+        fun localDayKey(timestamp: Long): Int {
+            dayCal.timeInMillis = timestamp
+            return dayCal.get(Calendar.YEAR) * 10000 +
+                (dayCal.get(Calendar.MONTH) + 1) * 100 +
+                dayCal.get(Calendar.DAY_OF_MONTH)
+        }
 
+        // Keep the report output and totals strictly scoped to the selected dates,
+        // grouped chronologically by delivery date and ascending by jobId within each date.
         val deliveredJobs = jobDao.getDeliveredJobsInRange(startOfRange, endOfRange)
+            .filter { it.deliveredAt in startOfRange..endOfRange }
+            .sortedWith(compareBy({ localDayKey(it.deliveredAt) }, { it.job.jobId }))
 
         val sb = StringBuilder()
         sb.appendLine("DELIVERY REPORT: ${dateFormat.format(startOfRange)} – ${dateFormat.format(endOfRange)}")
@@ -171,6 +182,7 @@ class DailyReportGenerator {
             sb.appendLine("No jobs delivered in this period.")
         } else {
             var totalRevenue = 0
+            var lastDayKey: Int? = null
 
             for (item in deliveredJobs) {
                 val job = item.job
@@ -187,9 +199,15 @@ class DailyReportGenerator {
                 val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
                 totalRevenue += finalCost
 
+                val dayKey = localDayKey(item.deliveredAt)
                 sb.appendLine()
-                sb.appendLine(dateFormat.format(item.deliveredAt))
+                if (dayKey != lastDayKey) {
+                    sb.appendLine(dateFormat.format(item.deliveredAt))
+                    lastDayKey = dayKey
+                }
                 sb.appendLine("Job #${job.displayId}")
+                sb.appendLine(job.make.trim().ifBlank { "—" })
+                sb.appendLine(job.customerName.trim().ifBlank { "—" })
                 sb.appendLine("Work Done: $workDone")
                 sb.appendLine("Final Cost: ${if (finalCost > 0) "₹$finalCost" else "—"}")
             }

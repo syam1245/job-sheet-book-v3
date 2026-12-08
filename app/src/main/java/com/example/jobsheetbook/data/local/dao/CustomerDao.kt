@@ -9,6 +9,9 @@ interface CustomerDao {
     @Query("SELECT * FROM customers WHERE phoneNumber = :phoneNumber AND isDeleted = 0")
     suspend fun getCustomerByPhone(phoneNumber: String): CustomerEntity?
 
+    @Query("SELECT * FROM customers WHERE phoneNumber = :phoneNumber")
+    suspend fun getCustomerByPhoneIncludingDeleted(phoneNumber: String): CustomerEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCustomer(customer: CustomerEntity)
 

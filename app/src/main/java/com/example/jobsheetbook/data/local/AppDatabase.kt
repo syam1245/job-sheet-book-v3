@@ -9,15 +9,17 @@ import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
+import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
 import com.example.jobsheetbook.data.local.entities.JobDeletionEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity
+import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 
 @Database(
-    entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class, JobDeletionEntity::class, JobIdSequenceEntity::class],
-    version = 15,
+    entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class, JobDeletionEntity::class, JobIdSequenceEntity::class, SyncOutboxEntity::class],
+    version = 16,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -26,6 +28,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun jobDao(): JobDao
     abstract fun jobDeletionDao(): JobDeletionDao
     abstract fun jobEventDao(): JobEventDao
+    abstract fun syncOutboxDao(): SyncOutboxDao
 
     companion object {
         val MIGRATION_6_7 = object : Migration(6, 7) {
@@ -284,6 +287,20 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_isArchived_status_createdAt` ON `jobs` (`isDeleted`, `isArchived`, `status`, `createdAt`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_dueDate` ON `jobs` (`isDeleted`, `dueDate`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_lastModified` ON `jobs` (`lastModified`)")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `sync_outbox` (
+                        `outboxKey` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`outboxKey`)
+                    )
+                """.trimIndent())
             }
         }
     }

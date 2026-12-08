@@ -7,6 +7,7 @@ import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
+import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -36,7 +37,8 @@ object DatabaseModule {
             AppDatabase.MIGRATION_11_12,
             AppDatabase.MIGRATION_12_13,
             AppDatabase.MIGRATION_13_14,
-            AppDatabase.MIGRATION_14_15
+            AppDatabase.MIGRATION_14_15,
+            AppDatabase.MIGRATION_15_16
         )
         // Never silently erase a user's job history when a migration path is missing.
         // Supported upgrades (v6+) use the explicit migrations above. Older or newer
@@ -62,5 +64,10 @@ object DatabaseModule {
     @Provides
     fun provideJobEventDao(database: AppDatabase): JobEventDao {
         return database.jobEventDao()
+    }
+
+    @Provides
+    fun provideSyncOutboxDao(database: AppDatabase): SyncOutboxDao {
+        return database.syncOutboxDao()
     }
 }

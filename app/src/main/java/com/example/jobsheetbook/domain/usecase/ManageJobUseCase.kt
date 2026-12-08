@@ -23,9 +23,12 @@ class ManageJobUseCase @Inject constructor(
         return id
     }
 
-    suspend fun updateJob(job: Job) {
-        jobRepository.updateJob(job)
-        managePartsOrderState(job.jobId, job.remarks, job.rawStatus)
+    suspend fun updateJob(job: Job): Boolean {
+        val updated = jobRepository.updateJob(job)
+        if (updated) {
+            managePartsOrderState(job.jobId, job.remarks, job.rawStatus)
+        }
+        return updated
     }
 
     suspend fun deleteJob(jobId: Long) {

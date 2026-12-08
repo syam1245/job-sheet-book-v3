@@ -451,6 +451,37 @@ interface JobDao {
     suspend fun getTerminalJobsMissingEventBeforeArchive(threshold: Long): List<JobEntity>
 
     @Query("""
+        SELECT jobId FROM jobs
+        WHERE status IN ('Delivered', 'Return')
+        AND isArchived = 0
+        AND isDeleted = 0
+        AND COALESCE(
+            (SELECT MAX(e.timestamp) FROM job_events e
+             WHERE e.jobId = jobs.jobId
+               AND e.isDeleted = 0
+               AND e.eventType = 'STATUS_CHANGE'
+               AND (
+                   e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%'
+                   OR e.description LIKE 'Return%' OR e.description LIKE '[Policy Override] Return%'
+               )),
+            lastModified
+        ) < :threshold
+    """)
+    suspend fun getJobIdsEligibleForArchive(threshold: Long): List<Long>
+
+    @Query("UPDATE jobs SET isArchived = 1, lastModified = :timestamp WHERE jobId IN (:jobIds) AND isArchived = 0 AND isDeleted = 0")
+    suspend fun markJobsArchivedByIdsInternal(jobIds: List<Long>, timestamp: Long): Int
+
+    suspend fun markJobsArchivedByIds(jobIds: List<Long>, timestamp: Long): Int {
+        if (jobIds.isEmpty()) return 0
+        var total = 0
+        jobIds.chunked(450).forEach { chunk ->
+            total += markJobsArchivedByIdsInternal(chunk, timestamp)
+        }
+        return total
+    }
+
+    @Query("""
         UPDATE jobs SET isArchived = 1, lastModified = :timestamp
         WHERE status IN ('Delivered', 'Return')
         AND isArchived = 0
@@ -537,34 +568,31 @@ interface JobDao {
 
     /**
      * Returns delivered jobs whose delivery date falls within [startOfRange, endOfRange].
-     * The delivery date is determined by the most recent STATUS_CHANGE event with 'Delivered'
-     * in its description, falling back to lastModified for legacy jobs without event tracking.
+     * The delivery date is determined by the most recent non-deleted STATUS_CHANGE event
+     * with 'Delivered' in its description. Jobs without a recorded delivery event are excluded
+     * rather than falling back to mutable sync metadata (lastModified).
      * Does NOT filter on isArchived — archived delivered jobs must appear in historical reports.
      */
     @Query("""
-        SELECT j.*, 
-               COALESCE(
-                   (SELECT e.timestamp FROM job_events e 
-                    WHERE e.jobId = j.jobId 
-                    AND e.isDeleted = 0
-                    AND e.eventType = 'STATUS_CHANGE' 
-                    AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%') 
-                    ORDER BY e.timestamp DESC LIMIT 1),
-                   j.lastModified
-               ) AS deliveredAt
+        SELECT j.*,
+               (SELECT e.timestamp FROM job_events e
+                WHERE e.jobId = j.jobId
+                AND e.isDeleted = 0
+                AND e.eventType = 'STATUS_CHANGE'
+                AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%')
+                ORDER BY e.timestamp DESC LIMIT 1) AS deliveredAt
         FROM jobs j
         WHERE j.status = 'Delivered'
         AND j.isDeleted = 0
-        AND COALESCE(
-            (SELECT e.timestamp FROM job_events e 
-             WHERE e.jobId = j.jobId 
-             AND e.isDeleted = 0
-             AND e.eventType = 'STATUS_CHANGE' 
-             AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%') 
-             ORDER BY e.timestamp DESC LIMIT 1),
-            j.lastModified
+        AND (
+            SELECT e.timestamp FROM job_events e
+            WHERE e.jobId = j.jobId
+            AND e.isDeleted = 0
+            AND e.eventType = 'STATUS_CHANGE'
+            AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%')
+            ORDER BY e.timestamp DESC LIMIT 1
         ) BETWEEN :startOfRange AND :endOfRange
-        ORDER BY deliveredAt ASC
+        ORDER BY j.jobId ASC
     """)
     suspend fun getDeliveredJobsInRange(startOfRange: Long, endOfRange: Long): List<JobWithDeliveredAt>
 

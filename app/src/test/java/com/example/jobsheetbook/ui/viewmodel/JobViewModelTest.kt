@@ -556,7 +556,7 @@ class JobViewModelTest {
         assertTrue(viewModel.isFormValid())
 
         val updateSlot = slot<Job>()
-        coEvery { manageJobUseCase.updateJob(capture(updateSlot)) } just Runs
+        coEvery { manageJobUseCase.updateJob(capture(updateSlot)) } returns true
 
         viewModel.saveJob {}
         advanceUntilIdle()
@@ -587,7 +587,7 @@ class JobViewModelTest {
         assertTrue(viewModel.isFormValid())
 
         val updateSlot = slot<Job>()
-        coEvery { manageJobUseCase.updateJob(capture(updateSlot)) } just Runs
+        coEvery { manageJobUseCase.updateJob(capture(updateSlot)) } returns true
 
         viewModel.saveJob {}
         advanceUntilIdle()
@@ -791,7 +791,7 @@ class JobViewModelTest {
         val trackerInfo = ChipLevelInfo(jobId = 45L, tmJobId = "TM-45", tmCost = 500, finalCost = 1000, workDone = "Done", tmStatus = "Not Marked")
         coEvery { chipLevelRepo.getChipLevelInfo(45L) } returns trackerInfo
         val updatedJobSlot = slot<Job>()
-        coEvery { manageJobUseCase.updateJob(capture(updatedJobSlot)) } just Runs
+        coEvery { manageJobUseCase.updateJob(capture(updatedJobSlot)) } returns true
         coEvery { repository.insertEvent(any()) } just Runs
         coEvery { repository.saveCustomer(any()) } just Runs
         coEvery { repository.getNextJobId() } returns 46L
@@ -984,7 +984,7 @@ class JobViewModelTest {
         coEvery { chipLevelRepo.getChipLevelInfo(52L) } returns null
         coEvery { repository.saveCustomer(any()) } just Runs
         val updatedSlot = slot<Job>()
-        coEvery { manageJobUseCase.updateJob(capture(updatedSlot)) } just Runs
+        coEvery { manageJobUseCase.updateJob(capture(updatedSlot)) } returns true
         coEvery { repository.insertEvent(any()) } just Runs
         coEvery { repository.getNextJobId() } returns 53L
 
@@ -1238,7 +1238,7 @@ class JobViewModelTest {
         coEvery { repository.getJobByIdIncludingDeleted(84L) } returns job
         coEvery { chipLevelRepo.getChipLevelInfo(84L) } returns null
         val updateSlot = slot<Job>()
-        coEvery { manageJobUseCase.updateJob(capture(updateSlot)) } just Runs
+        coEvery { manageJobUseCase.updateJob(capture(updateSlot)) } returns true
 
         viewModel.loadJobForEditing(84L)
         advanceUntilIdle()
@@ -1248,6 +1248,23 @@ class JobViewModelTest {
 
         assertEquals(84L, updateSlot.captured.jobId)
         assertEquals("D-99999", updateSlot.captured.displayJobId)
+    }
+
+    @Test
+    fun `saveJob skips Job details updated event when updateJob returns false`() = runTest(testDispatcher) {
+        val job = mockJob(JobStatus.RECEIVED).copy(jobId = 840L, customerPhone = "9876543210", customerName = "Alex")
+        coEvery { repository.getJobById(840L) } returns job
+        coEvery { repository.getJobByIdIncludingDeleted(840L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(840L) } returns null
+        coEvery { manageJobUseCase.updateJob(any()) } returns false
+
+        viewModel.loadJobForEditing(840L)
+        advanceUntilIdle()
+        viewModel.saveJob {}
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 0) { repository.insertEvent(any()) }
     }
 
     @Test

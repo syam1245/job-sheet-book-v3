@@ -8,11 +8,13 @@ import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
+import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
 import com.example.jobsheetbook.data.local.DevicePasswordCrypto
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobDeletionEntity
+import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 import android.database.sqlite.SQLiteConstraintException
 import com.example.jobsheetbook.data.mappers.toDomain
 import com.example.jobsheetbook.data.mappers.toEntity
@@ -40,6 +42,7 @@ class JobRepository @Inject constructor(
     private val jobDao: JobDao,
     private val jobDeletionDao: JobDeletionDao,
     private val jobEventDao: JobEventDao,
+    private val syncOutboxDao: SyncOutboxDao,
     private val syncManager: FirestoreSyncManager
 ) {
     private fun urgentDateBounds(): Pair<Long, Long> {
@@ -176,6 +179,14 @@ class JobRepository @Inject constructor(
         if (shouldSave) {
             val updatedCustomer = customer.copy(lastModified = System.currentTimeMillis())
             customerDao.insertCustomer(updatedCustomer)
+            syncOutboxDao.upsert(
+                SyncOutboxEntity(
+                    outboxKey = SyncOutboxEntity.customerKey(updatedCustomer.phoneNumber),
+                    entityType = SyncOutboxEntity.TYPE_CUSTOMER,
+                    entityId = updatedCustomer.phoneNumber,
+                    updatedAt = updatedCustomer.lastModified
+                )
+            )
             uploadSafely("Customer upload") { syncManager.uploadCustomer(updatedCustomer) }
         }
     }
@@ -193,13 +204,21 @@ class JobRepository @Inject constructor(
         } catch (e: SQLiteConstraintException) {
             throw JobIdConflictException(e)
         }
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.jobKey(updatedJob.jobId),
+                entityType = SyncOutboxEntity.TYPE_JOB,
+                entityId = updatedJob.jobId.toString(),
+                updatedAt = updatedJob.lastModified
+            )
+        )
         uploadSafely("Job upload") { syncManager.uploadJob(updatedJob) }
         return insertedId
     }
 
-    suspend fun updateJob(job: Job) {
+    suspend fun updateJob(job: Job): Boolean {
         if (jobDeletionDao.isPermanentlyDeleted(job.jobId)) {
-            return
+            return false
         }
         val jobEntity = job.toEntity()
         val normalizedJob = if (jobEntity.status !in listOf("Delivered", "Return")) {
@@ -208,7 +227,7 @@ class JobRepository @Inject constructor(
         val existingJob = jobDao.getJobByIdIncludingDeleted(jobEntity.jobId)
         if (existingJob != null) {
             if (existingJob.isDeleted && !normalizedJob.isDeleted) {
-                return
+                return false
             }
             val existingForComparison = existingJob.copy(
                 devicePassword = DevicePasswordCrypto.decrypt(existingJob.devicePassword),
@@ -220,12 +239,20 @@ class JobRepository @Inject constructor(
             )
             val dataChanged = existingForComparison != normalizedForComparison
             if (!dataChanged) {
-                return 
+                return false
             }
         }
 
         val updatedJob = normalizedJob.copy(lastModified = System.currentTimeMillis())
         jobDao.updateJob(updatedJob)
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.jobKey(updatedJob.jobId),
+                entityType = SyncOutboxEntity.TYPE_JOB,
+                entityId = updatedJob.jobId.toString(),
+                updatedAt = updatedJob.lastModified
+            )
+        )
         uploadSafely("Job upload") { syncManager.uploadJob(updatedJob) }
 
         if (existingJob != null && existingJob.customerPhone != updatedJob.customerPhone) {
@@ -240,6 +267,7 @@ class JobRepository @Inject constructor(
                 }
             }
         }
+        return true
     }
 
     suspend fun deleteJob(jobId: Long) {
@@ -264,9 +292,29 @@ class JobRepository @Inject constructor(
                 isDeleted = true,
                 lastModified = timestamp
             )
+        val deletedEvents = events.map { it.copy(isDeleted = true, lastModified = timestamp) }
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.jobKey(jobToSync.jobId),
+                entityType = SyncOutboxEntity.TYPE_JOB,
+                entityId = jobToSync.jobId.toString(),
+                updatedAt = jobToSync.lastModified
+            )
+        )
+        if (deletedEvents.isNotEmpty()) {
+            syncOutboxDao.upsertAll(
+                deletedEvents.map { event ->
+                    SyncOutboxEntity(
+                        outboxKey = SyncOutboxEntity.eventKey(event.eventId),
+                        entityType = SyncOutboxEntity.TYPE_EVENT,
+                        entityId = event.eventId,
+                        updatedAt = event.lastModified
+                    )
+                }
+            )
+        }
         uploadSafely("Job deletion upload") { syncManager.uploadJob(jobToSync) }
-        events.forEach { event ->
-            val deletedEvent = event.copy(isDeleted = true, lastModified = timestamp)
+        deletedEvents.forEach { deletedEvent ->
             uploadSafely("Job event deletion upload") { syncManager.uploadEvent(deletedEvent) }
         }
     }
@@ -300,9 +348,29 @@ class JobRepository @Inject constructor(
         jobDao.updateJob(restoredJob)
         jobEventDao.restoreEventsForJob(jobId, timestamp)
 
+        val restoredEvents = events.map { it.copy(isDeleted = false, lastModified = timestamp) }
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.jobKey(restoredJob.jobId),
+                entityType = SyncOutboxEntity.TYPE_JOB,
+                entityId = restoredJob.jobId.toString(),
+                updatedAt = restoredJob.lastModified
+            )
+        )
+        if (restoredEvents.isNotEmpty()) {
+            syncOutboxDao.upsertAll(
+                restoredEvents.map { event ->
+                    SyncOutboxEntity(
+                        outboxKey = SyncOutboxEntity.eventKey(event.eventId),
+                        entityType = SyncOutboxEntity.TYPE_EVENT,
+                        entityId = event.eventId,
+                        updatedAt = event.lastModified
+                    )
+                }
+            )
+        }
         uploadSafely("Restored job upload") { syncManager.uploadJob(restoredJob) }
-        events.forEach { event ->
-            val restoredEvent = event.copy(isDeleted = false, lastModified = timestamp)
+        restoredEvents.forEach { restoredEvent ->
             uploadSafely("Restored job event upload") { syncManager.uploadEvent(restoredEvent) }
         }
         return true
@@ -315,6 +383,15 @@ class JobRepository @Inject constructor(
         jobDeletionDao.upsert(JobDeletionEntity(jobId = jobId, deletedAt = deletedAt))
         jobDao.deleteJobPermanently(jobId)
         jobEventDao.deleteEventsForJobPermanently(jobId)
+        syncOutboxDao.deleteJobRelatedEntries(jobId.toString())
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.jobPermDeleteKey(jobId),
+                entityType = SyncOutboxEntity.TYPE_JOB_PERM_DELETE,
+                entityId = jobId.toString(),
+                updatedAt = deletedAt
+            )
+        )
 
         try {
             syncManager.deleteJobPermanentlyFromCloud(jobId, deletedAt)
@@ -345,6 +422,14 @@ class JobRepository @Inject constructor(
     suspend fun insertEvent(event: JobEventEntity) {
         val updatedEvent = event.copy(lastModified = System.currentTimeMillis())
         jobEventDao.insertEvent(updatedEvent)
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.eventKey(updatedEvent.eventId),
+                entityType = SyncOutboxEntity.TYPE_EVENT,
+                entityId = updatedEvent.eventId,
+                updatedAt = updatedEvent.lastModified
+            )
+        )
         uploadSafely("Job event upload") { syncManager.uploadEvent(updatedEvent) }
     }
 
@@ -358,7 +443,19 @@ class JobRepository @Inject constructor(
         return syncManager.performFullManualSync()
     }
 
+    suspend fun performFullResync(): SyncResult {
+        return syncManager.performFullManualSync(forceFullSync = true)
+    }
+
     suspend fun uploadChipLevelInfo(info: ChipLevelInfo) {
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.chipKey(info.jobId),
+                entityType = SyncOutboxEntity.TYPE_CHIP,
+                entityId = info.jobId.toString(),
+                updatedAt = info.lastSyncUpdate
+            )
+        )
         uploadSafely("Chip-level upload") { syncManager.uploadChipLevel(info) }
     }
 }

@@ -28,6 +28,7 @@ class ManageJobUseCaseTest {
 
     @Before
     fun setup() {
+        coEvery { jobRepository.updateJob(any()) } returns true
         useCase = ManageJobUseCase(jobRepository, partsOrderRepo, chipLevelRepo, syncManager)
     }
 

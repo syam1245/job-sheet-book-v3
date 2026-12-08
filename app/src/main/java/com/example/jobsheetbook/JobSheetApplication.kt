@@ -85,7 +85,7 @@ class JobSheetApplication : Application(), Configuration.Provider {
 
             androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
                 "sync_on_launch",
-                androidx.work.ExistingWorkPolicy.REPLACE,
+                androidx.work.ExistingWorkPolicy.KEEP,
                 syncRequest
             )
 

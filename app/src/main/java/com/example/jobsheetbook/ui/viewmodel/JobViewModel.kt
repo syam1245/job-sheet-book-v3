@@ -1192,8 +1192,10 @@ class JobViewModel @Inject constructor(
             var savedJobId = job.jobId
             try {
                 if (uiState.isEditing) {
-                    manageJobUseCase.updateJob(job)
-                    repository.insertEvent(JobEventEntity(jobId = job.jobId, eventType = "NOTE", description = "Job details updated"))
+                    val updated = manageJobUseCase.updateJob(job)
+                    if (updated) {
+                        repository.insertEvent(JobEventEntity(jobId = job.jobId, eventType = "NOTE", description = "Job details updated"))
+                    }
                 } else if (isQuickSave) {
                     savedJobId = manageJobUseCase.saveJob(job)
                     repository.insertEvent(
@@ -1345,10 +1347,22 @@ class JobViewModel @Inject constructor(
             try {
                 val restored = dataExportManager.restoreDatabase(file)
                 if (restored) {
-                    // Wipe the cloud data completely, then trigger a sync to push restored data
+                    // Wipe the cloud data completely, then trigger a full resync to push restored data
                     repository.wipeCloudData()
                     
-                    val syncResult = performSyncInternal()
+                    activeSyncCount.incrementAndGet()
+                    _isSyncing.value = true
+                    val syncResult = try {
+                        val result = repository.performFullResync()
+                        _syncResult.value = result
+                        _refreshTrigger.update { it + 1 }
+                        result
+                    } finally {
+                        if (activeSyncCount.decrementAndGet() <= 0) {
+                            activeSyncCount.set(0)
+                            _isSyncing.value = false
+                        }
+                    }
                     withContext(kotlinx.coroutines.Dispatchers.Main) {
                         if (syncResult.success) {
                             onComplete()

@@ -1,12 +1,15 @@
 package com.example.jobsheetbook.data.repository
 
 import android.content.Context
+import android.util.Log
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
+import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
+import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
 import com.example.jobsheetbook.domain.models.Job
 import com.example.jobsheetbook.domain.models.JobStatus
@@ -14,6 +17,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
@@ -25,6 +29,7 @@ class JobRepositoryTest {
     private val jobDeletionDao = mockk<JobDeletionDao>(relaxed = true)
     private val customerDao = mockk<CustomerDao>(relaxed = true)
     private val jobEventDao = mockk<JobEventDao>(relaxed = true)
+    private val syncOutboxDao = mockk<SyncOutboxDao>(relaxed = true)
     private val syncManager = mockk<FirestoreSyncManager>(relaxed = true)
     private val context = mockk<Context>(relaxed = true)
 
@@ -32,7 +37,15 @@ class JobRepositoryTest {
 
     @Before
     fun setup() {
-        repository = JobRepository(context, customerDao, jobDao, jobDeletionDao, jobEventDao, syncManager)
+        mockkStatic(Log::class)
+        every { Log.w(any(), any<String>(), any()) } returns 0
+        every { Log.w(any(), any<String>()) } returns 0
+        repository = JobRepository(context, customerDao, jobDao, jobDeletionDao, jobEventDao, syncOutboxDao, syncManager)
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        io.mockk.unmockkStatic(Log::class)
     }
 
     private fun domainJob(jobId: Long = 1L, phone: String = "9876543210"): Job = Job(
@@ -176,5 +189,46 @@ class JobRepositoryTest {
 
         verify(exactly = 1) { jobDao.getJobsWithLimit("Dell", "Ready", 20, any(), any(), any()) }
         verify(exactly = 1) { jobDao.getFilteredJobsCount("Dell", "Ready", any(), any(), any()) }
+    }
+
+    @Test
+    fun `updateJob returns false and skips DB and cloud write when fields are unchanged`() = runTest {
+        val existing = JobEntity(
+            jobId = 10L,
+            customerPhone = "9876543210",
+            customerName = "Test User",
+            createdAt = 1000L,
+            itemType = "Laptop",
+            make = "Dell",
+            model = "XPS",
+            serialNumber = "SN1",
+            devicePassword = "",
+            remarks = "Fix hinge",
+            status = "Received",
+            lastModified = 5000L
+        )
+        coEvery { jobDeletionDao.isPermanentlyDeleted(10L) } returns false
+        coEvery { jobDao.getJobByIdIncludingDeleted(10L) } returns existing
+
+        val changed = repository.updateJob(domainJob(jobId = 10L))
+
+        org.junit.Assert.assertFalse(changed)
+        coVerify(exactly = 0) { jobDao.updateJob(any()) }
+        coVerify(exactly = 0) { syncOutboxDao.upsert(any()) }
+        coVerify(exactly = 0) { syncManager.uploadJob(any()) }
+    }
+
+    @Test
+    fun `saveJob enqueues outbox entry even when cloud upload fails`() = runTest {
+        coEvery { jobDao.insertJob(any()) } returns 11L
+        coEvery { syncManager.uploadJob(any()) } throws RuntimeException("Offline")
+
+        repository.saveJob(domainJob(jobId = 11L))
+
+        coVerify(exactly = 1) {
+            syncOutboxDao.upsert(match {
+                it.outboxKey == SyncOutboxEntity.jobKey(11L) && it.entityType == SyncOutboxEntity.TYPE_JOB
+            })
+        }
     }
 }
