@@ -122,7 +122,11 @@ class ChipLevelRepository @Inject constructor(
             val json = gson.toJson(updatedInfo)
             prefs.edit().putString(updatedInfo.jobId.toString(), json).apply()
             val currentMap = _chipLevelData.value.toMutableMap()
-            currentMap[updatedInfo.jobId] = updatedInfo
+            if (updatedInfo.isDeleted) {
+                currentMap.remove(updatedInfo.jobId)
+            } else {
+                currentMap[updatedInfo.jobId] = updatedInfo
+            }
             _chipLevelData.value = currentMap
         }
     }
@@ -224,24 +228,25 @@ class ChipLevelRepository @Inject constructor(
      * Returns the highest lastModified timestamp among all chip records (including tombstones).
      * Used by syncOnce() to query only modified chip records.
      */
-    fun getMaxLastModified(): Long {
+    fun getMaxLastModified(): Long = synchronized(lock) {
         val activeMax = _chipLevelData.value.values.maxOfOrNull { it.lastModified } ?: 0L
         val tombstoneMax = getTombstones().maxOfOrNull { it.lastModified } ?: 0L
-        return maxOf(activeMax, tombstoneMax)
+        maxOf(activeMax, tombstoneMax)
     }
 
     /**
      * Returns all chip records (including soft-delete tombstones) modified after the given timestamp.
      * Used by performFullManualSync() to only upload locally modified records.
      */
-    fun getChipRecordsModifiedSince(since: Long): List<ChipLevelInfo> {
+    fun getChipRecordsModifiedSince(since: Long): List<ChipLevelInfo> = synchronized(lock) {
         val active = _chipLevelData.value.values.filter { it.lastModified > since }
         val tombstones = getTombstones().filter { it.lastModified > since }
-        return active + tombstones
+        active + tombstones
     }
 
     /** Returns every local record, including tombstones, for a full integrity sync. */
-    fun getAllRecords(): List<ChipLevelInfo> =
+    fun getAllRecords(): List<ChipLevelInfo> = synchronized(lock) {
         _chipLevelData.value.values.toList() + getTombstones()
+    }
 }
 

@@ -361,41 +361,51 @@ fun SettingsScreen(
                                 // Keep dialog open while restoring, but update state
                                 isRestoring = true
                                 if (uri != null) {
-                                    try {
-                                        val inputStream = context.contentResolver.openInputStream(uri)
-                                        if (inputStream != null) {
-                                            val tempFile = java.io.File.createTempFile("restore", ".json", context.cacheDir)
-                                            tempFile.outputStream().use { output ->
-                                                inputStream.use { input ->
-                                                    input.copyTo(output)
+                                    coroutineScope.launch {
+                                        var tempFile: java.io.File? = null
+                                        try {
+                                            tempFile = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                val inputStream = context.contentResolver.openInputStream(uri)
+                                                    ?: return@withContext null
+                                                val target = java.io.File.createTempFile("restore", ".json", context.cacheDir)
+                                                target.outputStream().use { output ->
+                                                    inputStream.use { input ->
+                                                        input.copyTo(output)
+                                                    }
                                                 }
+                                                target
                                             }
-                                            viewModel.restoreDatabaseFromBackup(
-                                                file = tempFile,
-                                                onComplete = {
-                                                    isRestoring = false
-                                                    showRestoreConfirmDialog = null
-                                                    coroutineScope.launch {
-                                                        dbSize = viewModel.getLocalDbSize(context)
-                                                        snackbarHostState.showSnackbar("Database restored and synced successfully!")
+                                            val fileToRestore = tempFile
+                                            if (fileToRestore != null) {
+                                                viewModel.restoreDatabaseFromBackup(
+                                                    file = fileToRestore,
+                                                    onComplete = {
+                                                        fileToRestore.delete()
+                                                        isRestoring = false
+                                                        showRestoreConfirmDialog = null
+                                                        coroutineScope.launch {
+                                                            dbSize = viewModel.getLocalDbSize(context)
+                                                            snackbarHostState.showSnackbar("Database restored and synced successfully!")
+                                                        }
+                                                    },
+                                                    onError = { errorMsg ->
+                                                        fileToRestore.delete()
+                                                        isRestoring = false
+                                                        showRestoreConfirmDialog = null
+                                                        coroutineScope.launch {
+                                                            snackbarHostState.showSnackbar(errorMsg)
+                                                        }
                                                     }
-                                                },
-                                                onError = { errorMsg ->
-                                                    isRestoring = false
-                                                    showRestoreConfirmDialog = null
-                                                    coroutineScope.launch {
-                                                        snackbarHostState.showSnackbar(errorMsg)
-                                                    }
-                                                }
-                                            )
-                                        } else {
+                                                )
+                                            } else {
+                                                isRestoring = false
+                                                showRestoreConfirmDialog = null
+                                                snackbarHostState.showSnackbar("Unable to open selected backup file.")
+                                            }
+                                        } catch (e: Exception) {
+                                            tempFile?.delete()
                                             isRestoring = false
                                             showRestoreConfirmDialog = null
-                                        }
-                                    } catch (e: Exception) {
-                                        isRestoring = false
-                                        showRestoreConfirmDialog = null
-                                        coroutineScope.launch {
                                             snackbarHostState.showSnackbar("Error picking file: ${e.message}")
                                         }
                                     }

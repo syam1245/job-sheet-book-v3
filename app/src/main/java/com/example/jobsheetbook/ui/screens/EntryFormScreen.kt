@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -112,6 +113,57 @@ fun EntryFormScreen(
     var showCustomItemDialog by remember { mutableStateOf(false) }
     var variantPickerItem by remember { mutableStateOf<CatalogItem?>(null) }
     var focusLineItemIndex by remember { mutableStateOf<Int?>(null) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = customerPhone.isNotBlank() ||
+        customerName.isNotBlank() ||
+        make.isNotBlank() ||
+        model.isNotBlank() ||
+        serialNumber.isNotBlank() ||
+        devicePassword.isNotBlank() ||
+        remarks.isNotBlank() ||
+        pendingReason.isNotBlank() ||
+        capturedImages.isNotEmpty() ||
+        uiState.lineItems.isNotEmpty() ||
+        uiState.serviceCharge > 0 ||
+        finalCost > 0 ||
+        uiState.preselectedComplaints.isNotEmpty() ||
+        jobTypes.isNotEmpty() ||
+        dueDate != null ||
+        uiState.accessories.values.any { it }
+
+    val attemptBack = {
+        if (hasUnsavedChanges && !uiState.isSaving) {
+            showDiscardDialog = true
+        } else {
+            onBack()
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = hasUnsavedChanges && !uiState.isSaving) {
+        showDiscardDialog = true
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("Discard changes?") },
+            text = { Text("You have unsaved job details. Are you sure you want to go back?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    onBack()
+                }) {
+                    Text("Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("Keep Editing")
+                }
+            }
+        )
+    }
 
     val isFormValid = viewModel.isFormValid(uiState)
 
@@ -136,7 +188,7 @@ fun EntryFormScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = attemptBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -632,7 +684,7 @@ fun EntryFormScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.animateContentSize()
                     ) {
-                        items(capturedImages, key = { it.toString() }) { uri ->
+                        itemsIndexed(capturedImages, key = { index, uri -> "${index}_$uri" }) { _, uri ->
                             Card(
                                 modifier = Modifier.size(100.dp),
                                 shape = RoundedCornerShape(12.dp),

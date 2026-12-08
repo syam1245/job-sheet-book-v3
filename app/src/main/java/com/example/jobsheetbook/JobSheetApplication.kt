@@ -145,7 +145,7 @@ class JobSheetApplication : Application(), Configuration.Provider {
 
         androidx.work.WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "job_archive_worker",
-            androidx.work.ExistingPeriodicWorkPolicy.UPDATE,
+            androidx.work.ExistingPeriodicWorkPolicy.KEEP,
             archiveRequest
         )
     }

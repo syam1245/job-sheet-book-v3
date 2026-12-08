@@ -139,14 +139,16 @@ private fun MainScreen(isDarkTheme: Boolean, activity: MainActivity) {
         activity.requestNotificationPermission()
     }
 
-    var crashLogToShow by remember {
-        val prefs = context.getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
-        val trace = prefs.getString("last_crash_trace", null)
-        val time = prefs.getLong("last_crash_time", 0L)
-        if (trace != null && (System.currentTimeMillis() - time < 24 * 60 * 60 * 1000L)) {
-            mutableStateOf<String?>(trace)
-        } else {
-            mutableStateOf<String?>(null)
+    var crashLogToShow by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val recentTrace = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val prefs = context.getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
+            val trace = prefs.getString("last_crash_trace", null)
+            val time = prefs.getLong("last_crash_time", 0L)
+            if (trace != null && (System.currentTimeMillis() - time < 24 * 60 * 60 * 1000L)) trace else null
+        }
+        if (recentTrace != null) {
+            crashLogToShow = recentTrace
         }
     }
 

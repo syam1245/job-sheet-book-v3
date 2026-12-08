@@ -171,7 +171,7 @@ interface JobDao {
     @Query("""
         SELECT * FROM jobs 
         WHERE isDeleted = 0
-        AND (:query != '' OR :status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
+        AND (:status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
             :status IS NULL 
             OR (:status = 'Newest' AND status NOT IN ('Delivered', 'Return')) 
@@ -207,7 +207,7 @@ interface JobDao {
     @Query("""
         SELECT COUNT(*) FROM jobs 
         WHERE isDeleted = 0
-        AND (:query != '' OR :status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
+        AND (:status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
             :status IS NULL 
             OR (:status = 'Newest' AND status NOT IN ('Delivered', 'Return')) 
@@ -303,10 +303,20 @@ interface JobDao {
     suspend fun deleteJobPermanently(jobId: Long)
 
     @Query("DELETE FROM jobs WHERE jobId IN (:jobIds)")
-    suspend fun deleteJobsPermanently(jobIds: List<Long>)
+    suspend fun deleteJobsPermanentlyInternal(jobIds: List<Long>)
+
+    suspend fun deleteJobsPermanently(jobIds: List<Long>) {
+        if (jobIds.isEmpty()) return
+        jobIds.chunked(450).forEach { chunk -> deleteJobsPermanentlyInternal(chunk) }
+    }
 
     @Query("SELECT jobId FROM jobs WHERE jobId IN (:jobIds)")
-    suspend fun getExistingJobIds(jobIds: List<Long>): List<Long>
+    suspend fun getExistingJobIdsInternal(jobIds: List<Long>): List<Long>
+
+    suspend fun getExistingJobIds(jobIds: List<Long>): List<Long> {
+        if (jobIds.isEmpty()) return emptyList()
+        return jobIds.chunked(450).flatMap { chunk -> getExistingJobIdsInternal(chunk) }
+    }
 
     @Query("SELECT MAX(jobId) FROM jobs")
     suspend fun getMaxJobId(): Long?

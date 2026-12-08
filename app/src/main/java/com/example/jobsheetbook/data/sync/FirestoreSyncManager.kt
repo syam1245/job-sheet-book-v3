@@ -77,9 +77,6 @@ class FirestoreSyncManager @Inject constructor(
         }
         if (maxTs != null) {
             syncPreferences.setCursor(collection, maxTs)
-        } else if (previousCursor == null) {
-            val fallbackSeconds = maxOf(0L, (System.currentTimeMillis() / 1000L) - INITIAL_CURSOR_SAFETY_MARGIN_SECONDS)
-            syncPreferences.setCursor(collection, Timestamp(fallbackSeconds, 0))
         }
     }
 
@@ -311,14 +308,14 @@ class FirestoreSyncManager @Inject constructor(
                 syncPreferences.clearAllCursors()
             }
 
+            Log.d(TAG, "Sync: Starting bidirectional sync (forceFullSync=$forceFullSync)")
+            val permanentlyDeletedIds = reconcilePermanentDeletions(forceFullSync)
+
             val pushStats = pushPendingChangesInternal()
             var jobsUpdatedLocally = 0
             var jobsUploadedToCloud = pushStats.jobsUploaded
             var customersSynced = pushStats.customersUploaded
             var chipLevelSynced = pushStats.chipsUploaded
-
-            Log.d(TAG, "Sync: Starting bidirectional sync (forceFullSync=$forceFullSync)")
-            val permanentlyDeletedIds = reconcilePermanentDeletions(forceFullSync)
 
             // 1. Sync Jobs
             val jobsCursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_JOBS)
@@ -502,7 +499,7 @@ class FirestoreSyncManager @Inject constructor(
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     if (eventsCursor != null && isMissingIndexException(e)) {
-                        Log.w(TAG, "Incremental job_events query requires collection-group index on cloudUpdatedAt; falling back to full scan", e)
+                        Log.e(TAG, "Incremental job_events query requires collection-group index on cloudUpdatedAt; falling back to full scan (deploy Firestore index to avoid quota blowup)", e)
                         usedFallbackFullScan = true
                         firestore.collectionGroup("job_events").get().await()
                     } else {
@@ -567,9 +564,7 @@ class FirestoreSyncManager @Inject constructor(
                         }
                     }
                 }
-                if (!usedFallbackFullScan) {
-                    advanceCursor(SyncPreferences.COLLECTION_EVENTS, eventsCursor, remoteEventsSnap.documents)
-                }
+                advanceCursor(SyncPreferences.COLLECTION_EVENTS, eventsCursor, remoteEventsSnap.documents)
                 Log.d(TAG, "Sync: eventsSynced=$eventsSynced (incremental=${!isFullEventsPass})")
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -618,6 +613,10 @@ class FirestoreSyncManager @Inject constructor(
                 // Delete Job Events
                 val events = firestore.collectionGroup("job_events").get().await()
                 deleteCloudDocuments(events.documents.map { it.reference })
+
+                // Delete Permanent Deletion Tombstones so restored jobs are not immediately purged
+                val deletions = firestore.collection("job_deletions").get().await()
+                deleteCloudDocuments(deletions.documents.map { it.reference })
 
                 syncPreferences.clearAllCursors()
                 syncOutboxDao.clearAll()
@@ -770,7 +769,6 @@ class FirestoreSyncManager @Inject constructor(
                     SetOptions.merge()
                 ).await()
             syncOutboxDao.deleteByKey(SyncOutboxEntity.chipDeleteKey(jobId))
-            syncOutboxDao.deleteByKey(SyncOutboxEntity.chipKey(jobId))
         } catch (e: Exception) {
             Log.e(TAG, "Delete ChipLevel Fail", e)
             throw e

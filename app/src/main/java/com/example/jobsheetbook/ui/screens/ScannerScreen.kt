@@ -60,12 +60,33 @@ fun ScannerScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted -> hasCameraPermission = granted }
 
+    val cameraProviderRef = remember { arrayOfNulls<ProcessCameraProvider>(1) }
+
     LaunchedEffect(Unit) {
         if (!hasCameraPermission) permissionLauncher.launch(android.Manifest.permission.CAMERA)
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            try {
+                cameraProviderRef[0]?.unbindAll()
+            } catch (_: Exception) {
+            }
             cameraExecutor.shutdown()
             scanner.close()
         }
@@ -77,6 +98,7 @@ fun ScannerScreen(
         cameraProviderFuture.addListener({
             try {
                 val cameraProvider = cameraProviderFuture.get()
+                cameraProviderRef[0] = cameraProvider
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }

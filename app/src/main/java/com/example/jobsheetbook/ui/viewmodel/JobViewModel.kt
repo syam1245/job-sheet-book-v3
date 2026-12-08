@@ -297,7 +297,7 @@ class JobViewModel @Inject constructor(
                 status == JobStatus.RETURNED_AWAITING_DELIVERY
         if (!isChipLevel) return
 
-        viewModelScope.launch {
+        launchSafe {
             val tmJobId = chipLevelRepo.getChipLevelInfo(job.jobId)?.tmJobId ?: ""
             val message = TechMechEnquiryMessage.build(
                 jobNumber = job.displayId,
@@ -367,7 +367,7 @@ class JobViewModel @Inject constructor(
     val syncResult: StateFlow<SyncResult?> = _syncResult.asStateFlow()
 
     fun triggerManualSync() {
-        viewModelScope.launch {
+        launchSafe {
             val result = performSyncInternal()
             if (result.success) {
                 runMigration2IfNeeded()
@@ -379,7 +379,13 @@ class JobViewModel @Inject constructor(
         activeSyncCount.incrementAndGet()
         _isSyncing.value = true
         return try {
-            val result = repository.performManualSync()
+            val result = try {
+                repository.performManualSync()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SyncResult(success = false, message = e.message ?: "Sync failed")
+            }
             _syncResult.value = result
             _refreshTrigger.update { it + 1 }
             result
@@ -417,6 +423,11 @@ class JobViewModel @Inject constructor(
     private val coroutineExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
         android.util.Log.e("JobViewModel", "Unhandled coroutine error caught safely", throwable)
     }
+
+    private fun launchSafe(
+        context: kotlin.coroutines.CoroutineContext = kotlin.coroutines.EmptyCoroutineContext,
+        block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit
+    ) = viewModelScope.launch(coroutineExceptionHandler + context, block = block)
 
     init {
         // When DB is initially empty (e.g. fresh install, cleared storage), automatically sync from cloud
@@ -732,8 +743,13 @@ class JobViewModel @Inject constructor(
 
     fun loadJobForEditing(jobId: Long) {
         nextIdPreviewJob?.cancel()
-        viewModelScope.launch {
-            repository.getJobById(jobId)?.let { job ->
+        launchSafe {
+            val job = repository.getJobById(jobId)
+            if (job == null) {
+                resetForm(fetchNextId = false)
+                return@launchSafe
+            }
+            run {
                 val currentMakes = com.example.jobsheetbook.data.local.makesForItemType(job.itemType)
                 val knownBrand = currentMakes.firstOrNull { it.equals(job.make, ignoreCase = true) && it != "Others" }
                 val preBrand = knownBrand ?: if (job.make.isNotBlank()) "Others" else null
@@ -842,7 +858,7 @@ class JobViewModel @Inject constructor(
     }
 
     fun deleteJob(jobId: Long, onComplete: () -> Unit = {}) {
-        viewModelScope.launch {
+        launchSafe {
             manageJobUseCase.deleteJob(jobId)
             _refreshTrigger.update { it + 1 }
             onComplete()
@@ -853,7 +869,7 @@ class JobViewModel @Inject constructor(
         repository.getDeletedJobs(PhoneNormalizer.normalizeSearchQuery(query))
 
     fun restoreDeletedJob(jobId: Long, onComplete: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
+        launchSafe {
             val restored = repository.restoreDeletedJob(jobId)
             if (restored) {
                 chipLevelRepo.getTombstones().firstOrNull { it.jobId == jobId }?.let { tombstone ->
@@ -869,7 +885,7 @@ class JobViewModel @Inject constructor(
     }
 
     fun permanentlyDeleteJob(jobId: Long, onComplete: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
+        launchSafe {
             val deleted = repository.permanentlyDeleteJob(jobId)
             if (deleted) {
                 chipLevelRepo.permanentlyDeleteChipLevelInfo(jobId)
@@ -892,16 +908,17 @@ class JobViewModel @Inject constructor(
         return repository.getEventsForJob(jobId)
     }
 
-    fun getJobPreviewUiState(jobId: Long, partsTrigger: Int): Flow<JobPreviewUiState> {
+    fun getJobPreviewUiState(jobId: Long, partsTrigger: Int = 0): Flow<JobPreviewUiState> {
         return combine(
             getJobByIdFlow(jobId),
             getJobEvents(jobId),
-            chipLevelRepo.chipLevelData
-        ) { job, events, chipData ->
+            chipLevelRepo.chipLevelData,
+            partsOrderRepo.partsData
+        ) { job, events, chipData, partsData ->
             JobPreviewUiState(
                 job = job,
                 events = events,
-                partsState = getPartsOrderState(jobId),
+                partsState = partsData[jobId],
                 chipLevelInfo = chipData[jobId]
             )
         }
@@ -918,14 +935,14 @@ class JobViewModel @Inject constructor(
         val targetStatus = JobStatus.fromString(newStatus)
         if (targetStatus == job.status) {
             if (targetStatus == JobStatus.CHIP_LEVEL) {
-                viewModelScope.launch(dispatcher) {
+                launchSafe(dispatcher) {
                     val existing = chipLevelRepo.getChipLevelInfo(job.jobId)
                     _uiEvents.send(resolveChipLevelPrefill(job, existing))
                 }
             }
             return
         }
-        viewModelScope.launch(dispatcher) {
+        launchSafe(dispatcher) {
             val chipInfo = chipLevelRepo.getChipLevelInfo(job.jobId)
             val result = transitionPolicy.evaluate(
                 job = job,
@@ -953,16 +970,16 @@ class JobViewModel @Inject constructor(
 
     fun confirmStatusTransition() {
         val pending = _pendingStatusTransition.getAndUpdate { null } ?: return
-        viewModelScope.launch(dispatcher) {
+        launchSafe(dispatcher) {
             val currentJob = repository.getJobById(pending.jobId)
             if (currentJob == null) {
-                return@launch
+                return@launchSafe
             }
             
             if (currentJob.status != pending.from) {
                 // The status changed underneath us via sync, discard and re-evaluate
                 updateJobStatus(currentJob, pending.to.value, pending.note)
-                return@launch
+                return@launchSafe
             }
             
             executeJobStatusUpdate(
@@ -1053,7 +1070,7 @@ class JobViewModel @Inject constructor(
     }
 
     fun addManualNote(jobId: Long, note: String) {
-        viewModelScope.launch {
+        launchSafe {
             repository.insertEvent(
                 JobEventEntity(
                     jobId = jobId,
@@ -1255,7 +1272,7 @@ class JobViewModel @Inject constructor(
     }
 
     fun generateAndCopyDailyReport(context: android.content.Context, onComplete: () -> Unit) {
-        viewModelScope.launch {
+        launchSafe {
             val report = generateReportUseCase.generateDailyReport()
             val clipboard = context.getSystemService(
                 android.content.Context.CLIPBOARD_SERVICE
@@ -1272,7 +1289,7 @@ class JobViewModel @Inject constructor(
         endDate: Long,
         onComplete: () -> Unit
     ) {
-        viewModelScope.launch {
+        launchSafe {
             val report = generateReportUseCase.generateRangeReport(startDate, endDate)
             val clipboard = context.getSystemService(
                 android.content.Context.CLIPBOARD_SERVICE
@@ -1315,53 +1332,58 @@ class JobViewModel @Inject constructor(
     }
 
     fun exportDatabase(scope: String, format: String, onComplete: (java.io.File) -> Unit, onError: (String) -> Unit) {
-        viewModelScope.launch {
+        launchSafe {
+            activeSyncCount.incrementAndGet()
             _isSyncing.value = true
-            val syncResult = performSyncInternal()
-            if (!syncResult.success) {
-                _isSyncing.value = false
-                onError("Pre-export sync failed: ${syncResult.message}. Ensure internet connection to guarantee backup completeness.")
-                return@launch
-            }
-
             try {
+                val syncResult = performSyncInternal()
+                if (!syncResult.success) {
+                    withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onError("Pre-export sync failed: ${syncResult.message}. Ensure internet connection to guarantee backup completeness.")
+                    }
+                    return@launchSafe
+                }
+
                 val exportScope = if (scope == "Active Only") ExportScope.ACTIVE_ONLY else ExportScope.FULL_HISTORY
                 val exportFormat = if (format == "JSON") ExportFormat.JSON else ExportFormat.CSV
                 val file = dataExportManager.exportDatabase(exportScope, exportFormat)
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     onComplete(file)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     onError("Export failed: ${e.message}")
                 }
             } finally {
-                _isSyncing.value = false
+                if (activeSyncCount.decrementAndGet() <= 0) {
+                    activeSyncCount.set(0)
+                    _isSyncing.value = false
+                }
             }
         }
     }
 
     fun restoreDatabaseFromBackup(file: java.io.File, onComplete: () -> Unit, onError: (String) -> Unit) {
-        viewModelScope.launch {
+        launchSafe {
+            activeSyncCount.incrementAndGet()
             _isSyncing.value = true
             try {
                 val restored = dataExportManager.restoreDatabase(file)
                 if (restored) {
                     // Wipe the cloud data completely, then trigger a full resync to push restored data
                     repository.wipeCloudData()
-                    
-                    activeSyncCount.incrementAndGet()
-                    _isSyncing.value = true
+
                     val syncResult = try {
                         val result = repository.performFullResync()
                         _syncResult.value = result
                         _refreshTrigger.update { it + 1 }
                         result
-                    } finally {
-                        if (activeSyncCount.decrementAndGet() <= 0) {
-                            activeSyncCount.set(0)
-                            _isSyncing.value = false
-                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        SyncResult(success = false, message = e.message ?: "Resync failed")
                     }
                     withContext(kotlinx.coroutines.Dispatchers.Main) {
                         if (syncResult.success) {
@@ -1375,18 +1397,23 @@ class JobViewModel @Inject constructor(
                         onError("Failed to parse or restore from the backup file. File might be corrupted.")
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     onError("Restore error: ${e.message}")
                 }
             } finally {
-                _isSyncing.value = false
+                if (activeSyncCount.decrementAndGet() <= 0) {
+                    activeSyncCount.set(0)
+                    _isSyncing.value = false
+                }
             }
         }
     }
 
     fun exportCustomerList(scope: String, format: String, onComplete: (java.io.File) -> Unit) {
-        viewModelScope.launch {
+        launchSafe {
             val customerScope = if (scope == "Active Customers") CustomerScope.ACTIVE_ONLY else CustomerScope.ALL
             val exportFormat = if (format == "JSON") ExportFormat.JSON else ExportFormat.CSV
             val file = dataExportManager.exportCustomerList(customerScope, exportFormat)

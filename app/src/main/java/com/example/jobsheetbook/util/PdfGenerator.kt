@@ -19,12 +19,13 @@ object PdfGenerator {
 
     suspend fun generateChipLevelReportPdf(context: Context, jobs: List<com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem>): File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val pdfDocument = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 size
-        var page = pdfDocument.startPage(pageInfo)
-        var canvas: Canvas = page.canvas
-        val paint = Paint()
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 size
+            var page = pdfDocument.startPage(pageInfo)
+            var canvas: Canvas = page.canvas
+            val paint = Paint()
 
-        var y = 45f
+            var y = 45f
 
         // ── Title Header ──
         paint.textSize = 18f
@@ -139,9 +140,13 @@ object PdfGenerator {
                     val fitCount = paint.breakText(rawTmId, true, 46f, null).coerceAtLeast(1)
                     val tmIdDisplay = if (fitCount < rawTmId.length) rawTmId.take(fitCount) else rawTmId
 
+                    val rawDisplayId = item.job.displayId
+                    val idFitCount = paint.breakText(rawDisplayId, true, 46f, null).coerceAtLeast(1)
+                    val displayIdText = if (idFitCount < rawDisplayId.length) rawDisplayId.take(idFitCount) else rawDisplayId
+
                     canvas.drawText("${index + 1}", 40f, y, paint)
                     canvas.drawText(tmIdDisplay, 65f, y, paint)
-                    canvas.drawText(item.job.displayId, 115f, y, paint)
+                    canvas.drawText(displayIdText, 115f, y, paint)
                     canvas.drawText(item.job.customerName.take(18), 165f, y, paint)
                     canvas.drawText("${item.job.make}".take(12), 285f, y, paint)
                     canvas.drawText(item.info.workDone.ifBlank { "--" }.take(16), 355f, y, paint)
@@ -186,20 +191,18 @@ object PdfGenerator {
 
         pdfDocument.finishPage(page)
 
-        val outputDir = context.getExternalFilesDir(null)
+        val outputDir = context.getExternalFilesDir(null) ?: context.filesDir
         val file = File(outputDir, "TechMech_CrossCheck_Report.pdf")
 
-        var out: FileOutputStream? = null
-        try {
-            out = FileOutputStream(file)
+        FileOutputStream(file).use { out ->
             pdfDocument.writeTo(out)
-            file
+        }
+        file
         } catch (e: Exception) {
             e.printStackTrace()
             null
         } finally {
             pdfDocument.close()
-            out?.close()
         }
     }
 }

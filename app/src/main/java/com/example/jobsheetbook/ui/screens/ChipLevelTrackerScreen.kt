@@ -98,8 +98,12 @@ fun ChipLevelTrackerScreen(
                         IconButton(onClick = {
                             coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                 val file = PdfGenerator.generateChipLevelReportPdf(context, jobs)
-                                if (file != null) {
-                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    if (file == null) {
+                                        android.widget.Toast.makeText(context, "Failed to generate PDF report", android.widget.Toast.LENGTH_SHORT).show()
+                                        return@withContext
+                                    }
+                                    try {
                                         val uri = androidx.core.content.FileProvider.getUriForFile(
                                             context,
                                             "${context.packageName}.fileprovider",
@@ -109,13 +113,12 @@ fun ChipLevelTrackerScreen(
                                             setDataAndType(uri, "application/pdf")
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        try {
-                                            context.startActivity(Intent.createChooser(intent, "Open TechMech Report"))
-                                        } catch (e: android.content.ActivityNotFoundException) {
-                                            android.widget.Toast.makeText(context, context.getString(com.example.jobsheetbook.R.string.no_app_to_open_link), android.widget.Toast.LENGTH_SHORT).show()
-                                        } catch (e: Exception) {
-                                            e.printStackTrace()
-                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Open TechMech Report"))
+                                    } catch (e: android.content.ActivityNotFoundException) {
+                                        android.widget.Toast.makeText(context, context.getString(com.example.jobsheetbook.R.string.no_app_to_open_link), android.widget.Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        e.printStackTrace()
+                                        android.widget.Toast.makeText(context, "Unable to open PDF report", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }

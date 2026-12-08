@@ -9,17 +9,15 @@ import java.io.FileOutputStream
 object FileUtil {
     fun saveBitmap(context: Context, bitmap: Bitmap, fileName: String): String? {
         val file = File(context.filesDir, fileName)
-        var out: FileOutputStream? = null
         return try {
-            out = FileOutputStream(file)
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            out.flush()
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.flush()
+            }
             file.absolutePath
         } catch (e: Exception) {
             e.printStackTrace()
             null
-        } finally {
-            out?.close()
         }
     }
 }

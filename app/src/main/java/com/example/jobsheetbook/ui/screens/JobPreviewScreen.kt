@@ -8,6 +8,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,9 +61,9 @@ fun JobPreviewScreen(
     chipLevelViewModel: com.example.jobsheetbook.ui.screens.chiplevel.ChipLevelViewModel = hiltViewModel()
 ) {
     var partsOrderTrigger by remember { mutableStateOf(0) }
-    
-    val previewFlow = remember(jobId, partsOrderTrigger) {
-        viewModel.getJobPreviewUiState(jobId, partsOrderTrigger)
+
+    val previewFlow = remember(jobId) {
+        viewModel.getJobPreviewUiState(jobId)
     }
     val uiState by previewFlow.collectAsStateWithLifecycle(initialValue = JobPreviewUiState())
     val job = uiState.job
@@ -560,7 +561,7 @@ fun JobPreviewScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            items(currentJob.imagePaths, key = { it }) { path ->
+                            itemsIndexed(currentJob.imagePaths, key = { index, path -> "${index}_$path" }) { _, path ->
                                 Card(
                                     modifier = Modifier.size(100.dp),
                                     shape = RoundedCornerShape(12.dp),

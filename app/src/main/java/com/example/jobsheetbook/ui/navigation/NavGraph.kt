@@ -119,12 +119,19 @@ fun JobSheetNavGraph(navController: NavHostController) {
                 val viewModel = hiltViewModel<JobViewModel>(
                     remember(it) { navController.getBackStackEntry(Screen.EntryFlow.route) }
                 )
+                val context = androidx.compose.ui.platform.LocalContext.current
                 CameraScreen(
                     onImageCaptured = { uri ->
                         viewModel.addCapturedImage(uri)
                         navController.popBackStack()
                     },
-                    onError = { /* Handle error */ },
+                    onError = { exc ->
+                        android.widget.Toast.makeText(
+                            context,
+                            "Photo capture failed: ${exc.message ?: "Unknown error"}",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
                     onBack = { navController.popBackStack() }
                 )
             }

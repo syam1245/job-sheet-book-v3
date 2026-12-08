@@ -31,10 +31,20 @@ interface JobEventDao {
     suspend fun deleteEventsForJobPermanently(jobId: Long)
 
     @Query("DELETE FROM job_events WHERE jobId IN (:jobIds)")
-    suspend fun deleteEventsForJobsPermanently(jobIds: List<Long>)
+    suspend fun deleteEventsForJobsPermanentlyInternal(jobIds: List<Long>)
+
+    suspend fun deleteEventsForJobsPermanently(jobIds: List<Long>) {
+        if (jobIds.isEmpty()) return
+        jobIds.chunked(450).forEach { chunk -> deleteEventsForJobsPermanentlyInternal(chunk) }
+    }
 
     @Query("SELECT DISTINCT jobId FROM job_events WHERE jobId IN (:jobIds)")
-    suspend fun getExistingEventJobIds(jobIds: List<Long>): List<Long>
+    suspend fun getExistingEventJobIdsInternal(jobIds: List<Long>): List<Long>
+
+    suspend fun getExistingEventJobIds(jobIds: List<Long>): List<Long> {
+        if (jobIds.isEmpty()) return emptyList()
+        return jobIds.chunked(450).flatMap { chunk -> getExistingEventJobIdsInternal(chunk) }
+    }
 
     @Query("SELECT * FROM job_events WHERE lastModified > :since")
     suspend fun getEventsModifiedSince(since: Long): List<JobEventEntity>

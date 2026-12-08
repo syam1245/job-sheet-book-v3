@@ -255,15 +255,25 @@ class NotificationWorker @AssistedInject constructor(
             }
 
             if (title != null && body != null) {
-                val nextCount = notificationStateRepo.getState(job.jobId).notifyCount + 1
-                
+                val jobState = notificationStateRepo.getState(job.jobId)
+                val nextCount = jobState.notifyCount + 1
+
                 // FIX 3: Prevent Overdue/Critical alerts from being swallowed by the 5-limit auto-snooze
                 val isCritical = title?.contains("Overdue") == true || title?.contains("Unpaid") == true || title?.contains("⚠️") == true || title?.contains("🚨") == true
                 val isMedium = title?.contains("Stuck") == true || title?.contains("Follow-Up") == true || title?.contains("Due in") == true
-                
+
                 // Note: Rule 4C & 4D titles start with ⚠️ but are Medium severity. Let's adjust isCritical logic
                 val isActuallyCritical = isCritical && !isMedium
-                
+
+                val cooldownMs = if (isActuallyCritical) {
+                    TimeUnit.HOURS.toMillis(2)
+                } else {
+                    TimeUnit.HOURS.toMillis(12)
+                }
+                if (jobState.lastNotifiedAt > 0L && (System.currentTimeMillis() - jobState.lastNotifiedAt) < cooldownMs) {
+                    continue
+                }
+
                 if (nextCount > 5 && !isActuallyCritical) {
                     // Auto-snooze regular alerts after 5 fires
                     notificationStateRepo.snooze(job.jobId, weeks = 1)

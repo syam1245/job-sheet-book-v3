@@ -2,6 +2,8 @@ package com.example.jobsheetbook.data.repository
 
 import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
+import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
@@ -18,13 +20,16 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
 
 class JobRepositoryTest {
 
+    private val appDatabase = mockk<AppDatabase>(relaxed = true)
     private val jobDao = mockk<JobDao>(relaxed = true)
     private val jobDeletionDao = mockk<JobDeletionDao>(relaxed = true)
     private val customerDao = mockk<CustomerDao>(relaxed = true)
@@ -38,14 +43,20 @@ class JobRepositoryTest {
     @Before
     fun setup() {
         mockkStatic(Log::class)
+        mockkStatic("androidx.room.RoomDatabaseKt")
+        val transactionLambda = slot<suspend () -> Any?>()
+        coEvery { appDatabase.withTransaction(capture(transactionLambda)) } coAnswers {
+            transactionLambda.captured.invoke()
+        }
         every { Log.w(any(), any<String>(), any()) } returns 0
         every { Log.w(any(), any<String>()) } returns 0
-        repository = JobRepository(context, customerDao, jobDao, jobDeletionDao, jobEventDao, syncOutboxDao, syncManager)
+        repository = JobRepository(context, appDatabase, customerDao, jobDao, jobDeletionDao, jobEventDao, syncOutboxDao, syncManager)
     }
 
     @org.junit.After
     fun tearDown() {
         io.mockk.unmockkStatic(Log::class)
+        io.mockk.unmockkStatic("androidx.room.RoomDatabaseKt")
     }
 
     private fun domainJob(jobId: Long = 1L, phone: String = "9876543210"): Job = Job(
@@ -180,12 +191,12 @@ class JobRepositoryTest {
     }
 
     @Test
-    fun `getJobsWithLimit and getFilteredJobsCount preserve status filter when query is non-blank`() {
+    fun `getJobsWithLimit and getFilteredJobsCount preserve status filter when query is non-blank`() = runTest {
         every { jobDao.getJobsWithLimit(any(), any(), any(), any(), any(), any()) } returns kotlinx.coroutines.flow.flowOf(emptyList())
         every { jobDao.getFilteredJobsCount(any(), any(), any(), any(), any()) } returns kotlinx.coroutines.flow.flowOf(0)
 
-        repository.getJobsWithLimit(query = "  Dell ", status = "Ready", limit = 20)
-        repository.getFilteredJobsCount(query = "  Dell ", status = "Ready")
+        repository.getJobsWithLimit(query = "  Dell ", status = "Ready", limit = 20).first()
+        repository.getFilteredJobsCount(query = "  Dell ", status = "Ready").first()
 
         verify(exactly = 1) { jobDao.getJobsWithLimit("Dell", "Ready", 20, any(), any(), any()) }
         verify(exactly = 1) { jobDao.getFilteredJobsCount("Dell", "Ready", any(), any(), any()) }

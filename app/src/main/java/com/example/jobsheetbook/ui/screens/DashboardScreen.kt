@@ -799,9 +799,8 @@ fun JobCard(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val date = remember(job.createdAt) {
-        val instant = java.time.Instant.ofEpochMilli(job.createdAt)
-        val zdt = instant.atZone(java.time.ZoneId.systemDefault())
-        java.time.format.DateTimeFormatter.ofPattern("d MMM, yyyy").format(zdt)
+        java.text.SimpleDateFormat("d MMM, yyyy", java.util.Locale.getDefault())
+            .format(java.util.Date(job.createdAt))
     }
 
     val statusColor = StatusUtil.getStatusColor(job.rawStatus)

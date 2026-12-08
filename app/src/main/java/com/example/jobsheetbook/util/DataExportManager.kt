@@ -13,10 +13,12 @@ import com.example.jobsheetbook.data.local.entities.CustomerEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity
+import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 import com.example.jobsheetbook.data.repository.ChipLevelInfo
 import com.example.jobsheetbook.data.repository.ChipLevelRepository
 import com.example.jobsheetbook.data.repository.PartsOrderRepository
 import com.example.jobsheetbook.data.repository.PartsOrderState
+import com.example.jobsheetbook.data.sync.SyncPreferences
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
@@ -55,6 +57,7 @@ class DataExportManager @Inject constructor(
     private val jobEventDao: JobEventDao,
     private val chipLevelRepo: ChipLevelRepository,
     private val partsOrderRepo: PartsOrderRepository,
+    private val syncPreferences: SyncPreferences,
     @ApplicationContext private val context: Context
 ) {
     private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
@@ -211,46 +214,103 @@ class DataExportManager @Inject constructor(
             }.distinctBy { it.phoneNumber }
             
             val maxJobId = jobs.maxOfOrNull { it.jobId } ?: 0L
+            val restoredJobs = jobs.map { it.copy(lastModified = now) }
+            val restoredEvents = events.map { it.copy(lastModified = now) }
+            val restoredChips = chips.map { it.copy(lastSyncUpdate = now) }
+
+            val outboxEntries = buildList {
+                restoredJobs.forEach { job ->
+                    add(
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.jobKey(job.jobId),
+                            entityType = SyncOutboxEntity.TYPE_JOB,
+                            entityId = job.jobId.toString(),
+                            updatedAt = job.lastModified
+                        )
+                    )
+                }
+                restoredEvents.forEach { event ->
+                    add(
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.eventKey(event.eventId),
+                            entityType = SyncOutboxEntity.TYPE_EVENT,
+                            entityId = event.eventId,
+                            updatedAt = event.lastModified
+                        )
+                    )
+                }
+                customersToInsert.forEach { customer ->
+                    add(
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.customerKey(customer.phoneNumber),
+                            entityType = SyncOutboxEntity.TYPE_CUSTOMER,
+                            entityId = customer.phoneNumber,
+                            updatedAt = customer.lastModified
+                        )
+                    )
+                }
+                restoredChips.forEach { chip ->
+                    add(
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.chipKey(chip.jobId),
+                            entityType = SyncOutboxEntity.TYPE_CHIP,
+                            entityId = chip.jobId.toString(),
+                            updatedAt = chip.lastSyncUpdate
+                        )
+                    )
+                }
+            }
+
+            val previousChips = chipLevelRepo.getAllRecords()
+            val previousParts = partsOrderRepo.partsData.value.values.toList()
 
             appDatabase.withTransaction<Unit> {
                 // Delete current data
                 jobDao.deleteAllJobs()
                 jobEventDao.deleteAllEvents()
-                
-                // Also wipe customer and job sequence in Room
                 appDatabase.customerDao().deleteAllCustomers()
-                
-                val restoredJobs = jobs.map { it.copy(lastModified = now) }
+                appDatabase.jobDeletionDao().clearAll()
+                appDatabase.syncOutboxDao().clearAll()
+
                 if (restoredJobs.isNotEmpty()) {
                     jobDao.insertJobs(restoredJobs)
                 }
 
-                val restoredEvents = events.map { it.copy(lastModified = now) }
                 if (restoredEvents.isNotEmpty()) {
                     jobEventDao.insertEvents(restoredEvents)
                 }
-                
+
                 if (customersToInsert.isNotEmpty()) {
                     appDatabase.customerDao().insertCustomers(customersToInsert)
                 }
-                
+
                 jobDao.saveJobIdSequence(JobIdSequenceEntity(JobIdSequenceEntity.SINGLETON_ID, maxJobId + 1))
-                
-                // Clear any pending sync deletion tombstones so we don't accidentally sync-delete restored items
-                appDatabase.jobDeletionDao().clearAll()
-            }
-            
-            // Wipe in-memory and SharedPreferences data
-            chipLevelRepo.deleteAllRecords()
-            partsOrderRepo.deleteAllStates()
 
-            for (chip in chips) {
-                chipLevelRepo.saveChipLevelInfo(chip.copy(lastSyncUpdate = now), preserveLastModified = true)
+                if (outboxEntries.isNotEmpty()) {
+                    appDatabase.syncOutboxDao().upsertAll(outboxEntries)
+                }
+
+                try {
+                    chipLevelRepo.deleteAllRecords()
+                    partsOrderRepo.deleteAllStates()
+
+                    for (chip in restoredChips) {
+                        chipLevelRepo.saveChipLevelInfo(chip, preserveLastModified = true)
+                    }
+
+                    for (part in parts) {
+                        partsOrderRepo.saveState(part)
+                    }
+                } catch (e: Exception) {
+                    chipLevelRepo.deleteAllRecords()
+                    partsOrderRepo.deleteAllStates()
+                    previousChips.forEach { chipLevelRepo.saveChipLevelInfo(it, preserveLastModified = true) }
+                    previousParts.forEach { partsOrderRepo.saveState(it) }
+                    throw e
+                }
             }
 
-            for (part in parts) {
-                partsOrderRepo.saveState(part)
-            }
+            syncPreferences.clearAllCursors()
 
             true
         } catch (e: Exception) {

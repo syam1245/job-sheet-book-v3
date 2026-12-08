@@ -7,6 +7,7 @@ import com.example.jobsheetbook.data.local.dao.JobEventDao
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.repository.ChipLevelRepository
 import com.example.jobsheetbook.data.repository.PartsOrderRepository
+import com.example.jobsheetbook.data.sync.SyncPreferences
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -30,6 +31,7 @@ class DataExportManagerTest {
     private val jobEventDao = mockk<JobEventDao>(relaxed = true)
     private val chipLevelRepo = mockk<ChipLevelRepository>(relaxed = true)
     private val partsOrderRepo = mockk<PartsOrderRepository>(relaxed = true)
+    private val syncPreferences = mockk<SyncPreferences>(relaxed = true)
     private val context = mockk<Context>(relaxed = true)
 
     private lateinit var manager: DataExportManager
@@ -39,7 +41,8 @@ class DataExportManagerTest {
         every { context.getExternalFilesDir(any()) } returns null
         every { context.filesDir } returns tempFolder.root
         every { chipLevelRepo.chipLevelData } returns MutableStateFlow(emptyMap())
-        manager = DataExportManager(appDatabase, jobDao, jobEventDao, chipLevelRepo, partsOrderRepo, context)
+        every { partsOrderRepo.partsData } returns MutableStateFlow(emptyMap())
+        manager = DataExportManager(appDatabase, jobDao, jobEventDao, chipLevelRepo, partsOrderRepo, syncPreferences, context)
     }
 
     @Test
