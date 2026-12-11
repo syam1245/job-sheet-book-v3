@@ -12,10 +12,10 @@ object StatusUtil {
     fun getStatusColor(status: String): Color {
         return when (JobStatus.fromString(status)) {
             JobStatus.RECEIVED -> StatusReceived
-            JobStatus.IN_PROGRESS -> Color(0xFF3B82F6) // Blue
+            JobStatus.IN_PROGRESS -> StatusInProgressBlue
             JobStatus.READY -> StatusReady
             JobStatus.SENT_OUT, JobStatus.CHIP_LEVEL -> StatusDiagnosing
-            JobStatus.RETURNED_AWAITING_DELIVERY -> Color(0xFF8B5CF6) // Purple/Indigo
+            JobStatus.RETURNED_AWAITING_DELIVERY -> StatusAwaitingDelivery
             JobStatus.PENDING -> StatusWaiting
             JobStatus.DELIVERED -> StatusDelivered
             JobStatus.RETURN -> StatusReturned

@@ -17,18 +17,20 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = SoftTeal,
-    onPrimary = DeepNavy,
-    primaryContainer = DeepTeal,
-    onPrimaryContainer = Color(0xFFE0E7FF),
+    primary = GreyPrimary,
+    onPrimary = TextPrimaryLight,
+    primaryContainer = GreyDarkPrimary,
+    onPrimaryContainer = Color.White,
 
-    secondary = SoftAmber,
-    onSecondary = DeepNavy,
-    secondaryContainer = WarmAmber,
-    onSecondaryContainer = Color(0xFFFFFBEB),
+    secondary = DeepOrangeAccent,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFF3A221A),
+    onSecondaryContainer = Color(0xFFFFAB91),
 
-    tertiary = StatusReceived,
-    onTertiary = DeepNavy,
+    tertiary = DeepOrangeAccent,
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFF332018),
+    onTertiaryContainer = Color(0xFFFFCCBC),
 
     background = DeepNavy,
     onBackground = TextPrimary,
@@ -48,46 +50,48 @@ private val DarkColorScheme = darkColorScheme(
 
     inverseSurface = SurfaceLight,
     inverseOnSurface = TextPrimaryLight,
-    inversePrimary = DeepTeal,
+    inversePrimary = GreyDarkPrimary,
 
-    surfaceTint = SoftTeal
+    surfaceTint = Color.Transparent
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = DeepTeal,
+    primary = GreyDarkPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0E7FF),
-    onPrimaryContainer = Color(0xFF312E81),
+    primaryContainer = GreyPrimary,
+    onPrimaryContainer = TextPrimaryLight,
 
-    secondary = WarmAmber,
+    secondary = DeepOrangeAccent,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFEF3C7),
-    onSecondaryContainer = Color(0xFF78350F),
+    secondaryContainer = Color(0xFFFFEDE6),
+    onSecondaryContainer = Color(0xFFBF360C),
 
-    tertiary = StatusReceived,
+    tertiary = DeepOrangeAccent,
     onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFBE9E7),
+    onTertiaryContainer = Color(0xFFBF360C),
 
     background = SurfaceLight,
     onBackground = TextPrimaryLight,
 
     surface = SurfaceLightCard,
     onSurface = TextPrimaryLight,
-    surfaceVariant = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFFEBEBEB),
     onSurfaceVariant = TextSecondaryLight,
 
-    error = VibrantRed,
+    error = ErrorRed,
     onError = Color.White,
     errorContainer = ErrorRedContainerLight,
     onErrorContainer = Color(0xFF991B1B),
 
-    outline = Color(0xFFCBD5E1),
-    outlineVariant = Color(0xFFE2E8F0),
+    outline = DividerGrey,
+    outlineVariant = Color(0xFFE0E0E0),
 
     inverseSurface = DeepNavy,
     inverseOnSurface = TextPrimary,
-    inversePrimary = SoftTeal,
+    inversePrimary = GreyPrimary,
 
-    surfaceTint = DeepTeal
+    surfaceTint = Color.Transparent
 )
 
 data class SemanticTypographyColors(

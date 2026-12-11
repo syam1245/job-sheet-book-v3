@@ -80,7 +80,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(DashboardBlue)
+                            .background(MaterialTheme.colorScheme.secondary)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -160,14 +160,14 @@ fun SettingsScreen(
                                 Surface(
                                     modifier = Modifier.clickable { viewModel.setThemeMode(mode) },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (isSelected) DashboardBlue.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, if (isSelected) DashboardBlue else MaterialTheme.colorScheme.outlineVariant)
+                                    color = if (isSelected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant)
                                 ) {
                                     Text(
                                         text = mode.name.lowercase().replaceFirstChar { it.uppercase() },
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal),
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        color = if (isSelected) DashboardBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -202,13 +202,13 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(DashboardBlue.copy(alpha = 0.15f)),
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.CloudSync,
                                     contentDescription = null,
-                                    tint = DashboardBlue,
+                                    tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -285,10 +285,10 @@ fun SettingsScreen(
                         enabled = !isSyncing,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = DashboardBlue,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            disabledContainerColor = DashboardBlue.copy(alpha = 0.5f),
-                            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            disabledContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
+                            disabledContentColor = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.7f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -297,7 +297,7 @@ fun SettingsScreen(
                         if (isSyncing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = MaterialTheme.colorScheme.onSecondary,
                                 strokeWidth = 2.5.dp
                             )
                             Spacer(Modifier.width(10.dp))

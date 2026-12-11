@@ -48,7 +48,7 @@ fun TechMechStageSummary(pipeline: TechMechPipelineSummary) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                    .background(colorScheme.surface, RoundedCornerShape(12.dp))
                     .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -87,7 +87,7 @@ private fun StageCard(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
     ) {
         Row(

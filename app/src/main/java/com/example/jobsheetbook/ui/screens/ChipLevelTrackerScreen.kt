@@ -185,9 +185,9 @@ fun ChipLevelTrackerScreen(
                             )
                         },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colorScheme.surfaceVariant,
-                            unfocusedContainerColor = colorScheme.surfaceVariant,
-                            focusedBorderColor = colorScheme.primary,
+                            focusedContainerColor = colorScheme.surface,
+                            unfocusedContainerColor = colorScheme.surface,
+                            focusedBorderColor = colorScheme.secondary,
                             unfocusedBorderColor = colorScheme.outlineVariant,
                             focusedTextColor = colorScheme.onSurface,
                             unfocusedTextColor = colorScheme.onSurface
@@ -254,7 +254,7 @@ private fun FilterPillsRow(
     val colorScheme = MaterialTheme.colorScheme
 
     val filterItems = listOf(
-        Triple("All",                pipeline.atTechMech + pipeline.backInShop, colorScheme.primary),
+        Triple("All",                pipeline.atTechMech + pipeline.backInShop, colorScheme.secondary),
         Triple("At TechMech",        pipeline.atTechMech,                       AtTechMechAmber),
         Triple("Need follow-up",     pipeline.needsFollowUp,                    FollowUpOrange),
         Triple("Overdue",            pipeline.overdue,                          OverdueRed),
@@ -267,7 +267,7 @@ private fun FilterPillsRow(
     ) {
         items(filterItems) { (label, count, accentColor) ->
             val isSelected = currentFilter.equals(label, ignoreCase = true)
-            val bgColor    = if (isSelected) accentColor.copy(alpha = 0.15f) else colorScheme.surfaceVariant
+            val bgColor    = if (isSelected) accentColor.copy(alpha = 0.15f) else colorScheme.surface
             val borderColor = if (isSelected) accentColor else colorScheme.outlineVariant
             val textColor  = if (isSelected) accentColor else colorScheme.onSurfaceVariant
 

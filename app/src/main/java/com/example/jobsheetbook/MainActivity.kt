@@ -241,11 +241,11 @@ private fun MainScreen(isDarkTheme: Boolean, activity: MainActivity) {
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = DashboardBlue,
-                                selectedTextColor = DashboardBlue,
+                                selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                selectedTextColor = MaterialTheme.colorScheme.secondary,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                indicatorColor = DashboardBlue.copy(alpha = 0.12f)
+                                indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
                             )
                         )
                     }

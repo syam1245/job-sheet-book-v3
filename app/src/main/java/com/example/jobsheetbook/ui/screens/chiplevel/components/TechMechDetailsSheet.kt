@@ -33,9 +33,6 @@ import java.text.SimpleDateFormat
 import java.util.*
 import kotlinx.coroutines.launch
 
-// Primary action color — intentionally fixed; readable on both light and dark sheets
-private val BluePrimary = Color(0xFF2563EB)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TechMechDetailsSheet(
@@ -299,12 +296,13 @@ private fun TechMechEditForm(
         Text("Edit Details", fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
 
         val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = BluePrimary,
+            focusedBorderColor = colorScheme.secondary,
             unfocusedBorderColor = colorScheme.outlineVariant,
             focusedTextColor = colorScheme.onSurface,
             unfocusedTextColor = colorScheme.onSurface,
-            focusedLabelColor = BluePrimary,
-            unfocusedLabelColor = colorScheme.onSurfaceVariant
+            focusedLabelColor = colorScheme.secondary,
+            unfocusedLabelColor = colorScheme.onSurfaceVariant,
+            cursorColor = colorScheme.secondary
         )
 
         OutlinedTextField(
@@ -351,11 +349,13 @@ private fun TechMechEditForm(
                 onClick = onSave,
                 enabled = isSaveEnabled,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BluePrimary,
-                    disabledContainerColor = colorScheme.surfaceVariant
+                    containerColor = colorScheme.secondary,
+                    contentColor = colorScheme.onSecondary,
+                    disabledContainerColor = colorScheme.surfaceVariant,
+                    disabledContentColor = colorScheme.outline
                 )
             ) {
-                Text("Save", color = if (isSaveEnabled) Color.White else colorScheme.outline)
+                Text("Save")
             }
         }
     }
@@ -383,7 +383,7 @@ private fun TechMechInfoView(
             Text(
                 "Edit",
                 fontSize = 13.sp,
-                color = BluePrimary,
+                color = colorScheme.secondary,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { onEditClick() }.padding(4.dp)
             )

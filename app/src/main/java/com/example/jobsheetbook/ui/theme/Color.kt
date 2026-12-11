@@ -2,76 +2,84 @@ package com.example.jobsheetbook.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// ── Premium Dark Palette (Slate/Charcoal) ──
-val DeepNavy = Color(0xFF0B0F19)      // Mockup deep dark background
-val RichNavy = Color(0xFF121824)      // Mockup card background
-val SlateBlue = Color(0xFF1F293D)     // Mockup border/outline color
+// ── Grey & Deep Orange Reference Palette ──
+val GreyDarkPrimary = Color(0xFF616161)  // Light primary (buttons/outlines), Dark top bar
+val GreyPrimary = Color(0xFF9E9E9E)      // Light top bar / primaryContainer, Dark primary
+val GreyLightPrimary = Color(0xFFF3F3F3) // Light background / neutral backdrop
+val DeepOrangeAccent = Color(0xFFFF5722) // Accent (FAB, active highlights, active status)
+val DividerGrey = Color(0xFFBDBDBD)      // Light mode dividers & outlines
 
-// ── Accent: Premium Indigo / Cyan ──
-val ElectricTeal = Color(0xFF00BCD4)  // Cyan
-val SoftTeal = Color(0xFF00E5FF)      // Bright Cyan
-val DeepTeal = Color(0xFF00838F)      // Dark Teal
+// ── Premium Dark Palette (OLED Black) ──
+val DeepNavy = Color(0xFF000000)      // Theme.kt (OLED black background), EntryFormScreen.kt, JobPreviewScreen.kt (dark-mode check)
+val RichNavy = Color(0xFF121212)      // Dark elevated surface token
+val SlateBlue = Color(0xFF333333)     // Theme.kt (dark mode outline / border)
 
-// ── Accent: Refined Gold ──
-val WarmAmber = Color(0xFFD97706)     // Amber 600
-val SoftAmber = Color(0xFFF59E0B)     // Amber 500
+// ── Accent: Neutral Grey / Deep Orange ──
+val ElectricTeal = Color(0xFFFF5722)  // Deep Orange accent alias
+val SoftTeal = Color(0xFF9E9E9E)      // Dark primary alias
+val DeepTeal = Color(0xFF616161)      // Light primary / dark primaryContainer alias
+
+// ── Accent: Deep Orange ──
+val WarmAmber = Color(0xFFE64A19)     // Deep Orange 700
+val SoftAmber = Color(0xFFFF5722)     // Deep Orange 500
 
 // ── Status Colors ──
-val StatusReceived = Color(0xFF6366F1)    // Purple/Indigo (like mockup "In Hand")
-val StatusDiagnosing = Color(0xFFF59E0B)  // Premium Amber (Amber 500)
-val StatusWaiting = Color(0xFFEF4444)     // Red
-val StatusReady = Color(0xFF10B981)       // Green (mockup "Ready/Delivered")
-val StatusDelivered = Color(0xFF10B981)   // Green (mockup "Delivered")
-val StatusReturned = Color(0xFF94A3B8)    // Slate Grey
+val StatusReceived = Color(0xFF787878)         // StatusUtil.kt, DashboardScreen.kt (Received: neutral charcoal-grey)
+val StatusDiagnosing = Color(0xFFF59E0B)       // StatusUtil.kt, DashboardScreen.kt (Chip-Level / Sent out: amber)
+val StatusWaiting = Color(0xFFEF4444)          // StatusUtil.kt, JobPreviewScreen.kt (Pending / On hold: red)
+val StatusReady = Color(0xFF10B981)            // StatusUtil.kt, DashboardScreen.kt, SettingsScreen.kt (Ready: green)
+val StatusDelivered = Color(0xFF10B981)        // StatusUtil.kt (Delivered: green)
+val StatusReturned = Color(0xFF9E9E9E)         // StatusUtil.kt (Return: neutral grey)
+val StatusAwaitingDelivery = Color(0xFFFF8A65) // StatusUtil.kt (Returned awaiting delivery: warm deep orange)
 
 // ── Semantic Typography High-Contrast Tokens ──
-val JobIdSemanticLight = Color(0xFFC2410C) // Salmon Red / Coral (Light)
-val JobIdSemanticDark = Color(0xFFFB7185)  // Coral Salmon (Dark)
+val JobIdSemanticLight = Color(0xFFE64A19) // Theme.kt (Job ID text, light mode - Deep Orange 700)
+val JobIdSemanticDark = Color(0xFFFF7043)  // Theme.kt (Job ID text, dark mode - Deep Orange 400)
 
-val CustomerNameSemanticLight = Color(0xFF1E1B4B) // Deep Indigo/Navy
-val CustomerNameSemanticDark = Color(0xFFFDE68A)  // Soft Amber
+val CustomerNameSemanticLight = Color(0xFF111111) // Theme.kt (Customer name text, light mode - near black)
+val CustomerNameSemanticDark = Color(0xFFFFFFFF)  // Theme.kt (Customer name text, dark mode - pure white)
 
-val BrandSemanticLight = Color(0xFF047857) // Emerald 700
-val BrandSemanticDark = Color(0xFF34D399)  // Emerald 400
+val BrandSemanticLight = Color(0xFF424242) // Theme.kt (Brand/device text, light mode - charcoal)
+val BrandSemanticDark = Color(0xFFD4D4D4)  // Theme.kt (Brand/device text, dark mode - crisp silver)
 
-val PhoneSemanticLight = Color(0xFF1D4ED8) // Cobalt Blue
-val PhoneSemanticDark = Color(0xFF60A5FA)  // Vivid Sky Blue
+val PhoneSemanticLight = Color(0xFF616161) // Theme.kt (Phone number text, light mode)
+val PhoneSemanticDark = Color(0xFFBDBDBD)  // Theme.kt (Phone number text, dark mode)
 
-val TechMechIdSemanticLight = Color(0xFF6D28D9) // Violet 700
-val TechMechIdSemanticDark = Color(0xFFA78BFA)  // Violet 400
+val TechMechIdSemanticLight = Color(0xFFD84315) // Theme.kt (TechMech ID text, light mode - Deep Orange 800)
+val TechMechIdSemanticDark = Color(0xFFFF8A65)  // Theme.kt (TechMech ID text, dark mode - Deep Orange 300)
 
-// Date & Time: Slate (Neutral, secondary info)
-val DateTimeLight = Color(0xFF64748B)
-val DateTimeDark = Color(0xFF8A99AD)
+// Date & Time: Neutral Grey (secondary info)
+val DateTimeLight = Color(0xFF757575) // EntryFormScreen.kt, JobPreviewScreen.kt (light mode timestamps)
+val DateTimeDark = Color(0xFF9E9E9E)  // EntryFormScreen.kt, JobPreviewScreen.kt (dark mode timestamps)
 
 // ── Surface Palette ──
-val SurfaceDark = Color(0xFF0B0F19)
-val SurfaceCard = Color(0xFF121824)
-val SurfaceCardElevated = Color(0xFF1F293D)
-val SurfaceLight = Color(0xFFF8FAFC)
-val SurfaceLightCard = Color(0xFFFFFFFF)
+val SurfaceDark = Color(0xFF121212)         // Theme.kt (dark mode elevated cards, sheets, bottom nav on OLED black)
+val SurfaceCard = Color(0xFF1C1C1C)         // Theme.kt (dark mode surfaceVariant / inset containers)
+val SurfaceCardElevated = Color(0xFF262626) // Theme.kt (dark mode subtle borders / outlineVariant)
+val SurfaceLight = Color(0xFFF3F3F3)        // Theme.kt (light mode screen background)
+val SurfaceLightCard = Color(0xFFFFFFFF)    // Theme.kt (light mode cards, sheets, bottom nav)
 
 // ── Neutrals ──
-val TextPrimary = Color(0xFFFFFFFF)
-val TextSecondary = Color(0xFF8A99AD)
-val TextMuted = Color(0xFF5F6E80)
-val TextOnDark = Color(0xFFFFFFFF)
+val TextPrimary = Color(0xFFFFFFFF)   // Theme.kt (dark mode primary text)
+val TextSecondary = Color(0xFFB0B0B0) // Theme.kt (dark mode secondary text)
+val TextMuted = Color(0xFF757575)     // Unused muted text token
+val TextOnDark = Color(0xFFFFFFFF)    // Unused text-on-dark token
 
 // ── Light Mode Text ──
-val TextPrimaryLight = Color(0xFF0F172A)
-val TextSecondaryLight = Color(0xFF475569)
+val TextPrimaryLight = Color(0xFF212121)   // Theme.kt (light mode primary text)
+val TextSecondaryLight = Color(0xFF757575) // Theme.kt (light mode secondary text)
 
-// ── Dashboard Redesign Colors ──
-val DashboardBlue = Color(0xFF2979FF)          // FAB, active filter chip
-val StatusInProgressBlue = Color(0xFF2196F3)   // In Progress status dot/text
-val StatusReceivedLightBlue = Color(0xFF42A5F5) // Received stat widget accent
-val DashboardCardBg = Color(0xFF151C28)        // Job card background
-val SearchBarBg = Color(0xFF1A2233)            // Search bar background
-val BottomNavBg = Color(0xFF0D1117)            // Bottom nav background
-val ChipOutline = Color(0xFF2A3545)            // Filter chip border
+// ── Dashboard & Accent Tokens ──
+val DashboardBlue = Color(0xFFFF5722)           // Legacy alias mapped to Deep Orange (#FF5722)
+val StatusInProgressBlue = Color(0xFFFF5722)    // StatusUtil.kt, DashboardScreen.kt (In Progress: Deep Orange)
+val StatusReceivedLightBlue = Color(0xFF787878) // Unused Received stat widget accent token
+val DashboardCardBg = Color(0xFF1A1A1A)         // Unused job card background token
+val SearchBarBg = Color(0xFF1A1A1A)             // Unused search bar background token
+val BottomNavBg = Color(0xFF1A1A1A)             // Unused bottom nav background token
+val ChipOutline = Color(0xFF2E2E2E)             // Unused filter chip border token
 
 // ── Error / Danger ──
-val ErrorRed = Color(0xFFDC2626)
-val ErrorRedContainer = Color(0xFF7F1D1D)
-val ErrorRedContainerLight = Color(0xFFFEE2E2)
-val VibrantRed = Color(0xFFFF5252)
+val ErrorRed = Color(0xFFDC2626)               // SettingsScreen.kt (danger/error actions)
+val ErrorRedContainer = Color(0xFF7F1D1D)      // Theme.kt (dark mode errorContainer)
+val ErrorRedContainerLight = Color(0xFFFEE2E2) // Theme.kt (light mode errorContainer)
+val VibrantRed = Color(0xFFFF5252)             // Theme.kt (dark mode error)

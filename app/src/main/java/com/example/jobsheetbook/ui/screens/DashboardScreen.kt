@@ -92,8 +92,8 @@ fun DashboardScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onNewJobClick,
-                containerColor = DashboardBlue,
-                contentColor = Color.White,
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary,
                 shape = RoundedCornerShape(18.dp),
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
                 icon = {
@@ -400,7 +400,7 @@ private fun StatusDashboardRow(
     onStatusSelected: (String?) -> Unit = {}
 ) {
     val cards = listOf(
-        DashboardStageSummary("All jobs", total, null, selectedStatusFilter == null, DashboardBlue),
+        DashboardStageSummary("All jobs", total, null, selectedStatusFilter == null, MaterialTheme.colorScheme.secondary),
         DashboardStageSummary("Received", received, "Received", selectedStatusFilter == "Received", StatusReceived),
         DashboardStageSummary(
             "In progress", inProgress, "Work in-progress",
@@ -478,7 +478,7 @@ private fun StatusOverviewCard(
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(
             width = if (card.isSelected) 2.dp else 1.dp,
-            color = if (card.isSelected) MaterialTheme.colorScheme.primary
+            color = if (card.isSelected) MaterialTheme.colorScheme.secondary
             else MaterialTheme.colorScheme.outlineVariant
         ),
         color = containerColor
@@ -501,7 +501,7 @@ private fun StatusOverviewCard(
             Text(
                 text = card.count.toString(),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (card.isSelected) MaterialTheme.colorScheme.primary else card.accent,
+                color = if (card.isSelected) MaterialTheme.colorScheme.onPrimaryContainer else card.accent,
                 maxLines = 1
             )
         }
@@ -591,8 +591,8 @@ private fun SearchBarSection(
                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                focusedBorderColor = DashboardBlue,
-                cursorColor = DashboardBlue,
+                focusedBorderColor = MaterialTheme.colorScheme.secondary,
+                cursorColor = MaterialTheme.colorScheme.secondary,
                 focusedTextColor = MaterialTheme.colorScheme.onSurface,
                 unfocusedTextColor = MaterialTheme.colorScheme.onSurface
             )
@@ -638,7 +638,7 @@ private fun FilterChipsRow(
             Surface(
                 onClick = { onStatusSelected(statusValue) },
                 shape = RoundedCornerShape(20.dp),
-                color = if (isSelected) DashboardBlue else Color.Transparent,
+                color = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surface,
                 border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -654,7 +654,7 @@ private fun FilterChipsRow(
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isSelected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -665,8 +665,8 @@ private fun FilterChipsRow(
                                 .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
-                                    if (isSelected) Color.White.copy(alpha = 0.25f)
-                                    else MaterialTheme.colorScheme.outlineVariant
+                                    if (isSelected) MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.25f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -677,7 +677,7 @@ private fun FilterChipsRow(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                color = if (isSelected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -820,7 +820,7 @@ fun JobCard(
 
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = if (isReady) 1.5.dp else 1.dp,
             color = if (isReady) StatusReady.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
@@ -1113,6 +1113,6 @@ private fun getAgeBadgeColor(createdAt: Long): Color {
         days <= 6   -> Color(0xFF10B981) // Green
         days in 7..13  -> Color(0xFFF59E0B) // Amber
         days in 14..89 -> Color(0xFFEF4444) // Red
-        else           -> Color(0xFF6366F1) // Indigo — visible on both light and dark
+        else           -> Color(0xFF757575) // Neutral Grey — visible on both light and dark
     }
 }

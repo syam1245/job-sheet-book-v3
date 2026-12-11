@@ -130,7 +130,11 @@ fun JobPreviewScreen(
                             color = LocalSemanticTypography.current.jobId
                         )
                         job?.let {
-                            Text("${it.make} ${it.model}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "${it.make} ${it.model}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
@@ -139,12 +143,19 @@ fun JobPreviewScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
+                windowInsets = WindowInsets(0),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                    actionIconContentColor = MaterialTheme.colorScheme.onBackground
+                ),
                 actions = {
                     IconButton(onClick = { onEditClick(jobId) }) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Job", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Edit, contentDescription = "Edit Job")
                     }
                     IconButton(onClick = { showDeleteDialog = true }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete Job", tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Default.Delete, contentDescription = "Delete Job")
                     }
                     val whatsAppDigits = PhoneNormalizer.toWhatsAppDigits(job?.customerPhone)
                     if (!job?.customerPhone.isNullOrBlank() && whatsAppDigits != null) {
@@ -164,7 +175,7 @@ fun JobPreviewScreen(
                                 }
                             }
                         }) {
-                            Icon(Icons.Default.Share, contentDescription = "WhatsApp Receipt", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Share, contentDescription = "WhatsApp Receipt")
                         }
                     }
                 }
@@ -616,8 +627,8 @@ fun JobPreviewScreen(
                 // ── Created Info ──
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
@@ -653,8 +664,8 @@ fun JobPreviewScreen(
 private fun SectionCard(icon: ImageVector, title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -733,7 +744,7 @@ private fun PartsOrderCard(
             
             val (statusText, statusColor) = when (partsState.orderStatus) {
                 "Pending" -> "Pending" to Color(0xFFFFA000) // Amber
-                "Ordered" -> "Ordered" to Color(0xFF1976D2) // Blue
+                "Ordered" -> "Ordered" to DeepOrangeAccent // Deep Orange
                 "Arrived" -> "Arrived" to Color(0xFF388E3C) // Green
                 else -> partsState.orderStatus to Color.Gray
             }
