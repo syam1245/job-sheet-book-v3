@@ -11,6 +11,7 @@ import com.example.jobsheetbook.data.sync.SyncPreferences
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -95,5 +96,14 @@ class DataExportManagerTest {
         assertTrue(body.contains("Walk-in A"))
         assertTrue(body.contains("Walk-in B"))
         assertFalse(body.contains("Deleted Person"))
+    }
+
+    @Test(expected = CancellationException::class)
+    fun `restoreDatabase rethrows CancellationException instead of returning false`() = runTest {
+        val backupFile = tempFolder.newFile("backup.json")
+        backupFile.writeText("""{"jobs": []}""")
+        coEvery { chipLevelRepo.getAllRecords() } throws CancellationException("Cancelled by caller")
+
+        manager.restoreDatabase(backupFile)
     }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import androidx.room.withTransaction
 import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.JobDao
@@ -23,6 +24,7 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -94,6 +96,7 @@ class DataExportManager @Inject constructor(
         } else {
             // CSV Format
             val sb = StringBuilder()
+            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
             // Write Jobs
             sb.appendLine("job_id,display_id,customer_name,device_make,device_model,status,remarks,created_at,chip_level_status,tm_cost,final_cost")
             for (job in jobs) {
@@ -101,7 +104,7 @@ class DataExportManager @Inject constructor(
                 val tmStatus = TechMechStatusUtil.getOutcomeLabel(job.status)
                 val tmCost = chipInfo?.tmCost ?: 0
                 val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
-                val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(job.createdAt))
+                val dateStr = dateFormat.format(Date(job.createdAt))
                 sb.appendLine("${job.jobId},${csvText(job.displayId)},${csvText(job.customerName)},${csvText(job.make)},${csvText(job.model)},${csvText(job.status)},${csvText(job.remarks)},$dateStr,${csvText(tmStatus)},$tmCost,$finalCost")
             }
             file.writeText(sb.toString())
@@ -126,6 +129,7 @@ class DataExportManager @Inject constructor(
             if (job.customerPhone.isNotBlank()) "phone:${job.customerPhone}" else "walkin:${job.jobId}"
         }
 
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
         val customerList = customersMap.mapNotNull { (_, customerJobs) ->
             val validJobs = customerJobs.sortedBy { it.createdAt }
             if (validJobs.isEmpty()) return@mapNotNull null
@@ -134,8 +138,8 @@ class DataExportManager @Inject constructor(
             val name = validJobs.maxByOrNull { it.createdAt }?.customerName ?: ""
             val phone = latestJob.customerPhone
             val devices = validJobs.map { "${it.make} ${it.model}" }.distinct()
-            val firstVisit = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(validJobs.minOf { it.createdAt }))
-            val lastVisit = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(validJobs.maxOf { it.createdAt }))
+            val firstVisit = dateFormat.format(Date(validJobs.minOf { it.createdAt }))
+            val lastVisit = dateFormat.format(Date(validJobs.maxOf { it.createdAt }))
             
             mapOf(
                 "name" to name,
@@ -313,8 +317,10 @@ class DataExportManager @Inject constructor(
             syncPreferences.clearAllCursors()
 
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("DataExportManager", "Failed to restore database", e)
             false
         }
     }

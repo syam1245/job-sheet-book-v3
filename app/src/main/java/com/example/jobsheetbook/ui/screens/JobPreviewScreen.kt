@@ -605,7 +605,30 @@ fun JobPreviewScreen(
                         events.forEachIndexed { index, event ->
                             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(24.dp)) {
-                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(if (event.eventType == "STATUS_CHANGE") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary))
+                                    val dotColor = if (event.eventType == "STATUS_CHANGE") {
+                                        val desc = event.description
+                                        val matchedStatus = listOf(
+                                            "Returned - Awaiting Delivery",
+                                            "Work in-progress",
+                                            "In Progress",
+                                            "In-Progress",
+                                            "Chip-Level",
+                                            "Sent Out",
+                                            "Delivered",
+                                            "Pending",
+                                            "Ready",
+                                            "Return",
+                                            "Received"
+                                        ).firstOrNull { desc.contains(it, ignoreCase = true) }
+                                        if (matchedStatus != null) {
+                                            StatusUtil.getStatusColor(matchedStatus)
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        }
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
                                     if (index < events.size - 1) {
                                         Box(modifier = Modifier.width(1.dp).weight(1f).background(MaterialTheme.colorScheme.outlineVariant))
                                     }

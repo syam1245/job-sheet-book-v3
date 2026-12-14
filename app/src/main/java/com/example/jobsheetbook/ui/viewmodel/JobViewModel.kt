@@ -95,6 +95,9 @@ data class JobFormUiState(
     val pendingReason: String = "",
     val finalCost: Int = 0,
     val createdAtInput: Long? = null,
+    val isDeliveredStatus: Boolean = false,
+    val deliveredAtInput: Long? = null,
+    val originalDeliveredAt: Long? = null,
     val capturedImageUris: List<Uri> = emptyList(),
     val lineItems: List<com.example.jobsheetbook.domain.models.LineItem> = emptyList(),
     val serviceCharge: Int = 0,
@@ -610,6 +613,10 @@ class JobViewModel @Inject constructor(
         _jobFormUiState.update { it.copy(createdAtInput = date) }
     }
 
+    fun onDeliveredAtChange(date: Long) {
+        _jobFormUiState.update { it.copy(deliveredAtInput = date) }
+    }
+
     fun onPendingReasonChange(reason: String) {
         _jobFormUiState.update { it.copy(pendingReason = reason) }
     }
@@ -781,6 +788,10 @@ class JobViewModel @Inject constructor(
                     isManualOverride = job.finalCostManualOverride
                 )
                 val isTerminal = job.rawStatus in listOf("Delivered", "Return")
+                val isDelivered = job.status == JobStatus.DELIVERED
+                val latestDeliveredAt = if (isDelivered) {
+                    repository.getLatestDeliveredEvent(jobId)?.timestamp
+                } else null
                 val isChipLevel = job.status == JobStatus.CHIP_LEVEL ||
                     job.status == JobStatus.SENT_OUT ||
                     job.status == JobStatus.RETURNED_AWAITING_DELIVERY
@@ -846,6 +857,9 @@ class JobViewModel @Inject constructor(
                         pendingReason = job.pendingReason,
                         finalCost = resolvedFinalCost,
                         createdAtInput = job.createdAt,
+                        isDeliveredStatus = isDelivered,
+                        deliveredAtInput = latestDeliveredAt,
+                        originalDeliveredAt = latestDeliveredAt,
                         lineItems = loadedItems,
                         serviceCharge = loadedSc,
                         finalCostEdited = fcEdited,
@@ -1212,6 +1226,36 @@ class JobViewModel @Inject constructor(
                     val updated = manageJobUseCase.updateJob(job)
                     if (updated) {
                         repository.insertEvent(JobEventEntity(jobId = job.jobId, eventType = "NOTE", description = "Job details updated"))
+                    }
+                    val newDeliveredAt = uiState.deliveredAtInput
+                    if (uiState.isDeliveredStatus && newDeliveredAt != null && newDeliveredAt != uiState.originalDeliveredAt) {
+                        val canUpdateDeliveryEvent = if (updated) {
+                            true
+                        } else {
+                            // updateJob returns false both when no Job column changed and when the job was deleted.
+                            val persistedJob = repository.getJobById(job.jobId)
+                            persistedJob != null && !persistedJob.isDeleted && persistedJob.status == JobStatus.DELIVERED
+                        }
+                        if (canUpdateDeliveryEvent) {
+                            val existingDeliveredEvent = repository.getLatestDeliveredEvent(job.jobId)
+                            val updatedDeliveredEvent = existingDeliveredEvent?.copy(timestamp = newDeliveredAt)
+                                ?: JobEventEntity(
+                                    jobId = job.jobId,
+                                    eventType = "STATUS_CHANGE",
+                                    description = "Delivered (Final handover date & time)",
+                                    timestamp = newDeliveredAt
+                                )
+                            repository.insertEvent(updatedDeliveredEvent)
+                            val formattedDate = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
+                                .format(java.util.Date(newDeliveredAt))
+                            repository.insertEvent(
+                                JobEventEntity(
+                                    jobId = job.jobId,
+                                    eventType = "NOTE",
+                                    description = "Delivery date updated to $formattedDate"
+                                )
+                            )
+                        }
                     }
                 } else if (isQuickSave) {
                     savedJobId = manageJobUseCase.saveJob(job)

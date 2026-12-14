@@ -1348,4 +1348,98 @@ class JobViewModelTest {
         advanceUntilIdle()
         assertEquals("", viewModel.jobFormUiState.value.customerName)
     }
+
+    @Test
+    fun `editing delivered job allows overriding delivered date and updates delivery event`() = runTest(testDispatcher) {
+        val originalDeliveredAt = 1_700_100_000_000L
+        val overriddenDeliveredAt = 1_700_000_000_000L
+        val deliveredJob = mockJob(JobStatus.DELIVERED).copy(
+            jobId = 55L,
+            customerPhone = "9876543210",
+            customerName = "Alice",
+            make = "Dell",
+            model = "XPS",
+            remarks = "Keyboard"
+        )
+        val deliveredEvent = JobEventEntity(
+            eventId = "evt-delivered-55",
+            jobId = 55L,
+            eventType = "STATUS_CHANGE",
+            description = "Delivered (Final handover date & time)",
+            timestamp = originalDeliveredAt
+        )
+
+        coEvery { repository.getJobById(55L) } returns deliveredJob
+        coEvery { repository.getLatestDeliveredEvent(55L) } returns deliveredEvent
+        coEvery { repository.getCustomerByPhone("9876543210") } returns CustomerEntity("9876543210", "Alice")
+        coEvery { chipLevelRepo.getChipLevelInfo(55L) } returns null
+        coEvery { manageJobUseCase.updateJob(any()) } returns false
+
+        viewModel.loadJobForEditing(55L)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.jobFormUiState.value.isDeliveredStatus)
+        assertEquals(originalDeliveredAt, viewModel.jobFormUiState.value.deliveredAtInput)
+
+        viewModel.onDeliveredAtChange(overriddenDeliveredAt)
+        var savedId: Long? = null
+        viewModel.saveJob(onComplete = { savedId = it })
+        advanceUntilIdle()
+
+        assertEquals(55L, savedId)
+        coVerify(exactly = 1) {
+            repository.insertEvent(
+                match {
+                    it.eventId == "evt-delivered-55" &&
+                        it.eventType == "STATUS_CHANGE" &&
+                        it.timestamp == overriddenDeliveredAt
+                }
+            )
+        }
+        coVerify(exactly = 1) {
+            repository.insertEvent(
+                match {
+                    it.jobId == 55L &&
+                        it.eventType == "NOTE" &&
+                        it.description.startsWith("Delivery date updated to ")
+                }
+            )
+        }
+    }
+
+    @Test
+    fun `editing delivered job does not write delivery event when job is deleted or missing`() = runTest(testDispatcher) {
+        val originalDeliveredAt = 1_700_100_000_000L
+        val overriddenDeliveredAt = 1_700_000_000_000L
+        val deliveredJob = mockJob(JobStatus.DELIVERED).copy(
+            jobId = 56L,
+            customerPhone = "9876543210",
+            customerName = "Alice",
+            make = "Dell",
+            model = "XPS",
+            remarks = "Keyboard"
+        )
+        val deliveredEvent = JobEventEntity(
+            eventId = "evt-delivered-56",
+            jobId = 56L,
+            eventType = "STATUS_CHANGE",
+            description = "Delivered (Final handover date & time)",
+            timestamp = originalDeliveredAt
+        )
+
+        coEvery { repository.getJobById(56L) } returns deliveredJob andThen null
+        coEvery { repository.getLatestDeliveredEvent(56L) } returns deliveredEvent
+        coEvery { repository.getCustomerByPhone("9876543210") } returns CustomerEntity("9876543210", "Alice")
+        coEvery { chipLevelRepo.getChipLevelInfo(56L) } returns null
+        coEvery { manageJobUseCase.updateJob(any()) } returns false
+
+        viewModel.loadJobForEditing(56L)
+        advanceUntilIdle()
+
+        viewModel.onDeliveredAtChange(overriddenDeliveredAt)
+        viewModel.saveJob(onComplete = {})
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repository.insertEvent(any()) }
+    }
 }

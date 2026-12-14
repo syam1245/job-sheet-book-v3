@@ -67,6 +67,17 @@ interface JobEventDao {
     suspend fun getLastStatusChangeEvent(jobId: Long): JobEventEntity?
 
     @Query("""
+        SELECT * FROM job_events
+        WHERE jobId = :jobId
+          AND isDeleted = 0
+          AND eventType = 'STATUS_CHANGE'
+          AND (description LIKE 'Delivered%' OR description LIKE '[Policy Override] Delivered%')
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """)
+    suspend fun getLatestDeliveredEvent(jobId: Long): JobEventEntity?
+
+    @Query("""
         SELECT e.* FROM job_events e
         WHERE e.jobId IN (:jobIds)
           AND e.eventType = 'STATUS_CHANGE'

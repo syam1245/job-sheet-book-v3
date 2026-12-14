@@ -50,34 +50,58 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private fun getTableColumns(db: SupportSQLiteDatabase, tableName: String): Set<String> {
+            val columns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                if (nameIndex == -1) {
+                    throw IllegalStateException("PRAGMA table_info($tableName) missing 'name' column")
+                }
+                while (cursor.moveToNext()) {
+                    columns.add(cursor.getString(nameIndex))
+                }
+            }
+            return columns
+        }
+
+        private fun tableExists(db: SupportSQLiteDatabase, tableName: String): Boolean {
+            db.query(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+                arrayOf(tableName)
+            ).use { cursor ->
+                return cursor.moveToFirst()
+            }
+        }
+
+        private fun createCommonIndexes(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_customerPhone` ON `jobs` (`customerPhone`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_isArchived_status_createdAt` ON `jobs` (`isDeleted`, `isArchived`, `status`, `createdAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_dueDate` ON `jobs` (`isDeleted`, `dueDate`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_lastModified` ON `jobs` (`lastModified`)")
+            if (tableExists(db, "job_events")) {
+                val eventCols = getTableColumns(db, "job_events")
+                if ("jobId" in eventCols) {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_job_events_jobId` ON `job_events` (`jobId`)")
+                }
+                if (setOf("jobId", "isDeleted", "eventType", "timestamp").all { it in eventCols }) {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_job_events_jobId_isDeleted_eventType_timestamp` ON `job_events` (`jobId`, `isDeleted`, `eventType`, `timestamp`)")
+                }
+            }
+            if (tableExists(db, "customers")) {
+                val customerCols = getTableColumns(db, "customers")
+                if ("phoneNumber" in customerCols) {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_phoneNumber` ON `customers` (`phoneNumber`)")
+                }
+            }
+        }
+
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                var hasLineItems = false
-                try {
-                    val cursor = db.query("PRAGMA table_info(jobs)")
-                    val nameIndex = cursor.getColumnIndex("name")
-                    while (cursor.moveToNext()) {
-                        if (nameIndex != -1 && cursor.getString(nameIndex) == "lineItems") {
-                            hasLineItems = true
-                            break
-                        }
-                    }
-                    cursor.close()
-                } catch (_: Exception) {}
-
-                if (!hasLineItems) {
-                    try {
-                        db.execSQL("ALTER TABLE jobs ADD COLUMN lineItems TEXT NOT NULL DEFAULT '[]'")
-                    } catch (_: Exception) {}
+                val columns = getTableColumns(db, "jobs")
+                if ("lineItems" !in columns) {
+                    db.execSQL("ALTER TABLE jobs ADD COLUMN lineItems TEXT NOT NULL DEFAULT '[]'")
                 }
-
-                try { db.execSQL("CREATE INDEX IF NOT EXISTS index_jobs_customerPhone ON jobs (customerPhone)") } catch (_: Exception) {}
-                try { db.execSQL("CREATE INDEX IF NOT EXISTS index_jobs_isDeleted_isArchived_status_createdAt ON jobs (isDeleted, isArchived, status, createdAt)") } catch (_: Exception) {}
-                try { db.execSQL("CREATE INDEX IF NOT EXISTS index_jobs_isDeleted_dueDate ON jobs (isDeleted, dueDate)") } catch (_: Exception) {}
-                try { db.execSQL("CREATE INDEX IF NOT EXISTS index_jobs_lastModified ON jobs (lastModified)") } catch (_: Exception) {}
-                try { db.execSQL("CREATE INDEX IF NOT EXISTS index_job_events_jobId ON job_events (jobId)") } catch (_: Exception) {}
-                try { db.execSQL("CREATE INDEX IF NOT EXISTS index_job_events_jobId_isDeleted_eventType_timestamp ON job_events (jobId, isDeleted, eventType, timestamp)") } catch (_: Exception) {}
-                try { db.execSQL("CREATE INDEX IF NOT EXISTS index_customers_phoneNumber ON customers (phoneNumber)") } catch (_: Exception) {}
+                createCommonIndexes(db)
             }
         }
 
@@ -112,34 +136,12 @@ abstract class AppDatabase : RoomDatabase() {
                 )
             """)
 
-            var hasLineItems = false
-            var hasEstimatedCost = false
-            var hasFinalCost = false
-            var hasDisplayJobId = false
-            var hasIsArchived = false
-
-            try {
-                val cursor = db.query("PRAGMA table_info(jobs)")
-                val nameIndex = cursor.getColumnIndex("name")
-                while (cursor.moveToNext()) {
-                    if (nameIndex != -1) {
-                        when (cursor.getString(nameIndex)) {
-                            "lineItems" -> hasLineItems = true
-                            "estimatedCost" -> hasEstimatedCost = true
-                            "finalCost" -> hasFinalCost = true
-                            "displayJobId" -> hasDisplayJobId = true
-                            "isArchived" -> hasIsArchived = true
-                        }
-                    }
-                }
-                cursor.close()
-            } catch (_: Exception) {}
-
-            val lineItemsSelect = if (hasLineItems) "COALESCE(lineItems, '[]')" else "'[]'"
-            val estimatedCostSelect = if (hasEstimatedCost) "COALESCE(estimatedCost, 0)" else "0"
-            val finalCostSelect = if (hasFinalCost) "COALESCE(finalCost, 0)" else "0"
-            val displayJobIdSelect = if (hasDisplayJobId) "displayJobId" else "NULL"
-            val isArchivedSelect = if (hasIsArchived) "COALESCE(isArchived, 0)" else "0"
+            val columns = getTableColumns(db, "jobs")
+            val lineItemsSelect = if ("lineItems" in columns) "COALESCE(lineItems, '[]')" else "'[]'"
+            val estimatedCostSelect = if ("estimatedCost" in columns) "COALESCE(estimatedCost, 0)" else "0"
+            val finalCostSelect = if ("finalCost" in columns) "COALESCE(finalCost, 0)" else "0"
+            val displayJobIdSelect = if ("displayJobId" in columns) "displayJobId" else "NULL"
+            val isArchivedSelect = if ("isArchived" in columns) "COALESCE(isArchived, 0)" else "0"
 
             db.execSQL("""
                 INSERT OR IGNORE INTO `jobs_new` (
@@ -157,14 +159,7 @@ abstract class AppDatabase : RoomDatabase() {
             db.execSQL("DROP TABLE `jobs`")
             db.execSQL("ALTER TABLE `jobs_new` RENAME TO `jobs`")
 
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_customerPhone` ON `jobs` (`customerPhone`)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_isArchived_status_createdAt` ON `jobs` (`isDeleted`, `isArchived`, `status`, `createdAt`)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_isDeleted_dueDate` ON `jobs` (`isDeleted`, `dueDate`)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_jobs_lastModified` ON `jobs` (`lastModified`)")
-
-            try { db.execSQL("CREATE INDEX IF NOT EXISTS `index_job_events_jobId` ON `job_events` (`jobId`)") } catch (_: Exception) {}
-            try { db.execSQL("CREATE INDEX IF NOT EXISTS `index_job_events_jobId_isDeleted_eventType_timestamp` ON `job_events` (`jobId`, `isDeleted`, `eventType`, `timestamp`)") } catch (_: Exception) {}
-            try { db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_phoneNumber` ON `customers` (`phoneNumber`)") } catch (_: Exception) {}
+            createCommonIndexes(db)
         }
 
         val MIGRATION_10_11 = object : Migration(10, 11) {

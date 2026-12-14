@@ -154,6 +154,13 @@ class NotificationWorker @AssistedInject constructor(
             }
         
         var qualifyingJobsCount = 0
+        val todayMidnightMillis = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val dueDateCal = Calendar.getInstance()
 
         for (job in activeJobs) {
             // Skip if snoozed
@@ -186,71 +193,76 @@ class NotificationWorker @AssistedInject constructor(
                 sinceMillis = tmSince
             )
 
-            val dueDate = job.dueDate
-            val daysUntilDue: Long? = if (dueDate != null) {
-                val calDue = Calendar.getInstance().apply { timeInMillis = dueDate; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
-                val calToday = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
-                (calDue.timeInMillis - calToday.timeInMillis) / (24*60*60*1000L)
-            } else null
+            val daysUntilDue: Long? = job.dueDate?.let { dueDate ->
+                dueDateCal.timeInMillis = dueDate
+                dueDateCal.set(Calendar.HOUR_OF_DAY, 0)
+                dueDateCal.set(Calendar.MINUTE, 0)
+                dueDateCal.set(Calendar.SECOND, 0)
+                dueDateCal.set(Calendar.MILLISECOND, 0)
+                daysBetweenMidnightMillis(todayMidnightMillis, dueDateCal.timeInMillis)
+            }
             val partsState = partsOrderRepo.getState(job.jobId)
             val partsOrderStatus = partsState?.orderStatus
+            val isNotReadyOrTerminal = !currentStatus.equals("Ready", ignoreCase = true) &&
+                !currentStatus.equals("Delivered", ignoreCase = true) &&
+                !currentStatus.startsWith("Return", ignoreCase = true)
 
-            when {
-                // Rule 4A: Job Overdue
-                dueDate != null && daysUntilDue!! < 0 && !currentStatus.equals("Ready", ignoreCase = true) && !currentStatus.equals("Delivered", ignoreCase = true) && !currentStatus.startsWith("Return", ignoreCase = true) -> {
-                    title = "🚨 Due Date MISSED"
-                    body = "Job #$displayId overdue by ${-daysUntilDue} days, customer may arrive."
+            val dueAlert = daysUntilDue?.let { days ->
+                when {
+                    // Rule 4A: Job Overdue
+                    days < 0 && isNotReadyOrTerminal ->
+                        "🚨 Due Date MISSED" to "Job #$displayId overdue by ${-days} days, customer may arrive."
+                    // Rule 4B: Job Due Today
+                    days == 0L && isNotReadyOrTerminal ->
+                        "⚠️ Due Date TODAY" to "Job #$displayId must be ready TODAY!"
+                    // Rule 4B2: Job Due Tomorrow — notify in morning (10-12) or afternoon (15-17)
+                    days == 1L && isNotReadyOrTerminal && (currentHour in 10..12 || currentHour in 15..17) ->
+                        "⚠️ Due Date Tomorrow" to "Job #$displayId must be ready by EOD tomorrow."
+                    // Rule 4C: Job Due in 3 Days (Chip-Level) — notify during morning window
+                    days in 0..3 && isChipLevel && currentHour in 10..12 ->
+                        "⚠️ Due in $days days" to "Follow up with TechMech for Job #$displayId, TechMech deadline is ${days - 2} days away."
+                    // Rule 4D: Job Due in 2 Days (Parts Pending) — notify in morning or midday window
+                    days in 0..2 && (partsOrderStatus.equals("Pending", ignoreCase = true) || partsOrderStatus.equals("Ordered", ignoreCase = true)) && (currentHour in 10..12 || currentHour in 13..15) ->
+                        "⚠️ Due in $days days" to "Parts still pending for Job #$displayId, may miss deadline."
+                    else -> null
                 }
-                // Rule 4B: Job Due Today
-                dueDate != null && daysUntilDue!! == 0L && !currentStatus.equals("Ready", ignoreCase = true) && !currentStatus.equals("Delivered", ignoreCase = true) && !currentStatus.startsWith("Return", ignoreCase = true) -> {
-                    title = "⚠️ Due Date TODAY"
-                    body = "Job #$displayId must be ready TODAY!"
-                }
-                // Rule 4B2: Job Due Tomorrow — notify in morning (10-12) or afternoon (15-17)
-                dueDate != null && daysUntilDue!! == 1L && !currentStatus.equals("Ready", ignoreCase = true) && !currentStatus.equals("Delivered", ignoreCase = true) && !currentStatus.startsWith("Return", ignoreCase = true) && (currentHour in 10..12 || currentHour in 15..17) -> {
-                    title = "⚠️ Due Date Tomorrow"
-                    body = "Job #$displayId must be ready by EOD tomorrow."
-                }
+            }
 
-                // Rule 4C: Job Due in 3 Days (Chip-Level) — notify during morning window
-                dueDate != null && daysUntilDue!! in 0..3 && isChipLevel && currentHour in 10..12 -> {
-                    title = "⚠️ Due in $daysUntilDue days"
-                    body = "Follow up with TechMech for Job #$displayId, TechMech deadline is ${daysUntilDue - 2} days away."
-                }
-                // Rule 4D: Job Due in 2 Days (Parts Pending) — notify in morning or midday window
-                dueDate != null && daysUntilDue!! in 0..2 && (partsOrderStatus.equals("Pending", ignoreCase = true) || partsOrderStatus.equals("Ordered", ignoreCase = true)) && (currentHour in 10..12 || currentHour in 13..15) -> {
-                    title = "⚠️ Due in $daysUntilDue days"
-                    body = "Parts still pending for Job #$displayId, may miss deadline."
-                }
-                // Rule 3C - Overdue at TechMech (delegated to TechMechStatusUtil)
-                isChipLevel && followUpState == FollowUpState.OVERDUE -> {
-                    title = "⚠️ TechMech Job Overdue"
-                    body = "Job #$displayId | $customerName's $make $model has been at TechMech for $tmDaysElapsed days with NO update. Call TechMech immediately."
-                }
-                // Rule 3A - Needs follow-up at TechMech (delegated to TechMechStatusUtil)
-                isChipLevel && followUpState == FollowUpState.NEEDS_FOLLOW_UP -> {
-                    title = "TechMech Follow-Up Needed"
-                    body = "Job #$displayId | $customerName's $make $model was sent to TechMech $tmDaysElapsed days ago with no update."
-                }
-                // Rule 2
-                (currentStatus.equals("Work in-progress", ignoreCase = true) || currentStatus.equals("In Progress", ignoreCase = true)) && daysElapsed >= 4 -> {
-                    title = "Repair Taking Longer Than Usual"
-                    body = "Job #$displayId | $customerName's $make $model is in progress for $daysElapsed days. Any update on the repair?"
-                }
-                // Rule 4
-                currentStatus.equals("Ready", ignoreCase = true) && daysElapsed >= 3 -> {
-                    title = "Customer Not Collecting"
-                    body = "Job #$displayId | $customerName's $make $model has been Ready for $daysElapsed days. Has the customer been contacted?"
-                }
-                // Rule 5
-                currentStatus.equals("Pending", ignoreCase = true) && daysElapsed >= 5 -> {
-                    title = "Pending Job Needs Attention"
-                    body = "Job #$displayId | $customerName's $make $model has been on hold for $daysElapsed days. Is the pending reason resolved?"
-                }
-                // Rule 1
-                currentStatus.equals("Received", ignoreCase = true) && daysElapsed >= 1 -> {
-                    title = "Waiting for Work to Start"
-                    body = "Job #$displayId | $customerName's $make $model has been sitting at Received for $daysElapsed day(s). Has work started yet?"
+            if (dueAlert != null) {
+                title = dueAlert.first
+                body = dueAlert.second
+            } else {
+                when {
+                    // Rule 3C - Overdue at TechMech (delegated to TechMechStatusUtil)
+                    isChipLevel && followUpState == FollowUpState.OVERDUE -> {
+                        title = "⚠️ TechMech Job Overdue"
+                        body = "Job #$displayId | $customerName's $make $model has been at TechMech for $tmDaysElapsed days with NO update. Call TechMech immediately."
+                    }
+                    // Rule 3A - Needs follow-up at TechMech (delegated to TechMechStatusUtil)
+                    isChipLevel && followUpState == FollowUpState.NEEDS_FOLLOW_UP -> {
+                        title = "TechMech Follow-Up Needed"
+                        body = "Job #$displayId | $customerName's $make $model was sent to TechMech $tmDaysElapsed days ago with no update."
+                    }
+                    // Rule 2
+                    (currentStatus.equals("Work in-progress", ignoreCase = true) || currentStatus.equals("In Progress", ignoreCase = true)) && daysElapsed >= 4 -> {
+                        title = "Repair Taking Longer Than Usual"
+                        body = "Job #$displayId | $customerName's $make $model is in progress for $daysElapsed days. Any update on the repair?"
+                    }
+                    // Rule 4
+                    currentStatus.equals("Ready", ignoreCase = true) && daysElapsed >= 3 -> {
+                        title = "Customer Not Collecting"
+                        body = "Job #$displayId | $customerName's $make $model has been Ready for $daysElapsed days. Has the customer been contacted?"
+                    }
+                    // Rule 5
+                    currentStatus.equals("Pending", ignoreCase = true) && daysElapsed >= 5 -> {
+                        title = "Pending Job Needs Attention"
+                        body = "Job #$displayId | $customerName's $make $model has been on hold for $daysElapsed days. Is the pending reason resolved?"
+                    }
+                    // Rule 1
+                    currentStatus.equals("Received", ignoreCase = true) && daysElapsed >= 1 -> {
+                        title = "Waiting for Work to Start"
+                        body = "Job #$displayId | $customerName's $make $model has been sitting at Received for $daysElapsed day(s). Has work started yet?"
+                    }
                 }
             }
 
@@ -563,6 +575,18 @@ class NotificationWorker @AssistedInject constructor(
             if (channel != null) {
                 channel.setShowBadge(true)
             }
+        }
+    }
+
+    companion object {
+        private val DAY_MILLIS = TimeUnit.DAYS.toMillis(1)
+
+        /**
+         * Computes whole calendar days between two local-midnight timestamps, rounding
+         * so +/- 1h DST transitions do not truncate a full day difference.
+         */
+        internal fun daysBetweenMidnightMillis(startMidnightMillis: Long, endMidnightMillis: Long): Long {
+            return kotlin.math.round((endMidnightMillis - startMidnightMillis).toDouble() / DAY_MILLIS).toLong()
         }
     }
 }

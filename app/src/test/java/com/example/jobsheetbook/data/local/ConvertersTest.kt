@@ -102,7 +102,14 @@ class ConvertersTest {
 
     @Test
     fun `malformed line items string returns empty list`() {
-        val deserialized = converters.fromLineItemList("invalid json {not array}")
-        assertEquals(emptyList<com.example.jobsheetbook.domain.models.LineItem>(), deserialized)
+        var reportedField: String? = null
+        Converters.errorListener = { field, _ -> reportedField = field }
+        try {
+            val deserialized = converters.fromLineItemList("invalid json {not array}")
+            assertEquals(emptyList<com.example.jobsheetbook.domain.models.LineItem>(), deserialized)
+            assertEquals("lineItems", reportedField)
+        } finally {
+            Converters.errorListener = null
+        }
     }
 }

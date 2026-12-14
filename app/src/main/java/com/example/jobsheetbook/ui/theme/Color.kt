@@ -36,14 +36,14 @@ val StatusAwaitingDelivery = Color(0xFFFF8A65) // StatusUtil.kt (Returned awaiti
 val JobIdSemanticLight = Color(0xFFE64A19) // Theme.kt (Job ID text, light mode - Deep Orange 700)
 val JobIdSemanticDark = Color(0xFFFF7043)  // Theme.kt (Job ID text, dark mode - Deep Orange 400)
 
-val CustomerNameSemanticLight = Color(0xFF111111) // Theme.kt (Customer name text, light mode - near black)
-val CustomerNameSemanticDark = Color(0xFFFFFFFF)  // Theme.kt (Customer name text, dark mode - pure white)
+val CustomerNameSemanticLight = Color(0xFF0F172A) // Theme.kt (Customer name text, light mode - deep slate ink)
+val CustomerNameSemanticDark = Color(0xFFFEF3C7)  // Theme.kt (Customer name text, dark mode - warm ivory)
 
-val BrandSemanticLight = Color(0xFF424242) // Theme.kt (Brand/device text, light mode - charcoal)
-val BrandSemanticDark = Color(0xFFD4D4D4)  // Theme.kt (Brand/device text, dark mode - crisp silver)
+val BrandSemanticLight = Color(0xFF0369A1) // Theme.kt (Brand/device text, light mode - technical sky-blue)
+val BrandSemanticDark = Color(0xFF38BDF8)  // Theme.kt (Brand/device text, dark mode - crisp sky-cyan)
 
-val PhoneSemanticLight = Color(0xFF616161) // Theme.kt (Phone number text, light mode)
-val PhoneSemanticDark = Color(0xFFBDBDBD)  // Theme.kt (Phone number text, dark mode)
+val PhoneSemanticLight = Color(0xFF15803D) // Theme.kt (Phone number & call icon, light mode - forest green)
+val PhoneSemanticDark = Color(0xFF4ADE80)  // Theme.kt (Phone number & call icon, dark mode - emerald green)
 
 val TechMechIdSemanticLight = Color(0xFFD84315) // Theme.kt (TechMech ID text, light mode - Deep Orange 800)
 val TechMechIdSemanticDark = Color(0xFFFF8A65)  // Theme.kt (TechMech ID text, dark mode - Deep Orange 300)

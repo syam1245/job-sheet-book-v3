@@ -101,6 +101,8 @@ fun EntryFormScreen(
     val pendingReason = uiState.pendingReason
     val finalCost = uiState.finalCost
     val createdAtInput = uiState.createdAtInput
+    val isDeliveredStatus = uiState.isDeliveredStatus
+    val deliveredAtInput = uiState.deliveredAtInput
 
     val capturedImages = uiState.capturedImageUris
     val isDark = MaterialTheme.colorScheme.background == com.example.jobsheetbook.ui.theme.DeepNavy
@@ -358,69 +360,24 @@ fun EntryFormScreen(
                 title = "Job Details"
             ) {
                 if (isEditing) {
-                    var showCreationDatePicker by remember { mutableStateOf(false) }
-                    val creationDatePickerState = rememberDatePickerState(
-                        initialSelectedDateMillis = createdAtInput?.let { com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it) }
+                    EditableDateField(
+                        label = "Creation Date",
+                        dateMillis = createdAtInput,
+                        isDark = isDark,
+                        onDateSelected = { viewModel.onCreatedAtChange(it) }
                     )
-                    LaunchedEffect(showCreationDatePicker) {
-                        if (showCreationDatePicker) {
-                            creationDatePickerState.selectedDateMillis = createdAtInput?.let {
-                                com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it)
-                            }
-                        }
-                    }
-                    val creationInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    LaunchedEffect(creationInteractionSource) {
-                        creationInteractionSource.interactions.collect { interaction ->
-                            if (interaction is androidx.compose.foundation.interaction.PressInteraction.Release) {
-                                showCreationDatePicker = true
-                            }
-                        }
-                    }
-                    
-                    val creationDateText = remember(createdAtInput) {
-                        if (createdAtInput == null) "" else {
-                            SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(createdAtInput!!))
-                        }
-                    }
-                    
-                    OutlinedTextField(
-                        value = creationDateText,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Creation Date") },
-                        trailingIcon = { 
-                            IconButton(onClick = { showCreationDatePicker = true }) {
-                                Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = if (isDark) DateTimeDark else DateTimeLight)
-                            }
-                        },
-                        interactionSource = creationInteractionSource,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = premiumTextFieldColors(if (isDark) DateTimeDark else DateTimeLight)
-                    )
-
-                    if (showCreationDatePicker) {
-                        DatePickerDialog(
-                            onDismissRequest = { showCreationDatePicker = false },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    creationDatePickerState.selectedDateMillis?.let {
-                                        viewModel.onCreatedAtChange(
-                                            com.example.jobsheetbook.util.DatePickerUtil.utcPickerMillisToLocalMidnight(it)
-                                        )
-                                    }
-                                    showCreationDatePicker = false
-                                }) { Text("OK") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showCreationDatePicker = false }) { Text("Cancel") }
-                            }
-                        ) {
-                            DatePicker(state = creationDatePickerState)
-                        }
-                    }
                     Spacer(Modifier.height(16.dp))
+
+                    if (isDeliveredStatus) {
+                        EditableDateField(
+                            label = "Delivered Date",
+                            dateMillis = deliveredAtInput,
+                            isDark = isDark,
+                            placeholder = "Not recorded",
+                            onDateSelected = { viewModel.onDeliveredAtChange(it) }
+                        )
+                        Spacer(Modifier.height(16.dp))
+                    }
                 }
 
                 Text("Job Type", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -1592,4 +1549,84 @@ private fun CustomItemDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditableDateField(
+    label: String,
+    dateMillis: Long?,
+    isDark: Boolean,
+    placeholder: String = "",
+    onDateSelected: (Long) -> Unit
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    val datePickerState = rememberDatePickerState(
+        initialSelectedDateMillis = dateMillis?.let {
+            com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it)
+        }
+    )
+    LaunchedEffect(showDatePicker, dateMillis) {
+        if (showDatePicker) {
+            datePickerState.selectedDateMillis = dateMillis?.let {
+                com.example.jobsheetbook.util.DatePickerUtil.localMillisToUtcPickerMidnight(it)
+            }
+        }
+    }
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    LaunchedEffect(interactionSource) {
+        interactionSource.interactions.collect { interaction ->
+            if (interaction is androidx.compose.foundation.interaction.PressInteraction.Release) {
+                showDatePicker = true
+            }
+        }
+    }
+
+    val dateText = remember(dateMillis) {
+        if (dateMillis == null) "" else {
+            SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(dateMillis))
+        }
+    }
+
+    OutlinedTextField(
+        value = dateText,
+        onValueChange = {},
+        readOnly = true,
+        label = { Text(label) },
+        placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder) }) else null,
+        trailingIcon = {
+            IconButton(onClick = { showDatePicker = true }) {
+                Icon(
+                    Icons.Default.CalendarMonth,
+                    contentDescription = null,
+                    tint = if (isDark) DateTimeDark else DateTimeLight
+                )
+            }
+        },
+        interactionSource = interactionSource,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = premiumTextFieldColors(if (isDark) DateTimeDark else DateTimeLight)
+    )
+
+    if (showDatePicker) {
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let {
+                        onDateSelected(
+                            com.example.jobsheetbook.util.DatePickerUtil.utcPickerMillisToLocalMidnight(it)
+                        )
+                    }
+                    showDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }

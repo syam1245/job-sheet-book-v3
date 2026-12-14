@@ -38,6 +38,7 @@ data class SyncResult(
     val jobsUploadedToCloud: Int = 0,
     val customersSynced: Int = 0,
     val chipLevelSynced: Int = 0,
+    val skippedRecords: Int = 0,
     val message: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )
@@ -68,16 +69,30 @@ class FirestoreSyncManager @Inject constructor(
     private fun advanceCursor(
         collection: String,
         previousCursor: Timestamp?,
-        docs: List<DocumentSnapshot>
+        docs: List<DocumentSnapshot>,
+        hasParseFailure: Boolean = false,
+        earliestFailedTimestamp: Timestamp? = null
     ) {
+        if (hasParseFailure && earliestFailedTimestamp == null) {
+            // A failed document lacked cloudUpdatedAt; hold the cursor so it is retried.
+            return
+        }
         var maxTs: Timestamp? = null
         for (doc in docs) {
             val ts = doc.getTimestamp(FIELD_CLOUD_UPDATED_AT) ?: continue
+            if (hasParseFailure && earliestFailedTimestamp != null && ts >= earliestFailedTimestamp) {
+                continue
+            }
             if (maxTs == null || ts > maxTs) maxTs = ts
         }
-        if (maxTs != null) {
+        if (maxTs != null && (previousCursor == null || maxTs > previousCursor)) {
             syncPreferences.setCursor(collection, maxTs)
         }
+    }
+
+    private fun minTimestamp(current: Timestamp?, candidate: Timestamp?): Timestamp? {
+        if (candidate == null) return current
+        return if (current == null || candidate < current) candidate else current
     }
 
     private data class PushStats(
@@ -323,17 +338,26 @@ class FirestoreSyncManager @Inject constructor(
             val remoteJobsMap = mutableMapOf<Long, JobEntity>()
             val deletedRemoteJobs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
             val legacyPasswordJobs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            var jobsParseFailures = 0
+            var earliestFailedJobTs: Timestamp? = null
             for (doc in remoteJobsSnapshots.documents) {
                 val data = doc.data ?: continue
                 try {
                     if (data.containsKey("devicePassword")) legacyPasswordJobs.add(doc.reference)
                     val remoteJob = normalizeRemoteJob(JobEntity.fromMap(data))
+                    if (remoteJob.jobId <= 0L) {
+                        throw IllegalArgumentException("Invalid remote jobId for document ${doc.id}")
+                    }
                     if (remoteJob.jobId in permanentlyDeletedIds) {
                         deletedRemoteJobs.add(doc.reference)
                         continue
                     }
                     remoteJobsMap[remoteJob.jobId] = remoteJob
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
+                    jobsParseFailures++
+                    earliestFailedJobTs = minTimestamp(earliestFailedJobTs, doc.getTimestamp(FIELD_CLOUD_UPDATED_AT))
                     Log.e(TAG, "Error parsing remote job: ${doc.id}", e)
                 }
             }
@@ -383,19 +407,31 @@ class FirestoreSyncManager @Inject constructor(
             if (safeJobsToInsert.isNotEmpty()) {
                 jobDao.insertJobs(safeJobsToInsert)
             }
-            advanceCursor(SyncPreferences.COLLECTION_JOBS, jobsCursor, remoteJobsSnapshots.documents)
+            advanceCursor(
+                collection = SyncPreferences.COLLECTION_JOBS,
+                previousCursor = jobsCursor,
+                docs = remoteJobsSnapshots.documents,
+                hasParseFailure = jobsParseFailures > 0,
+                earliestFailedTimestamp = earliestFailedJobTs
+            )
 
             // 2. Sync Customers
             val customersCursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_CUSTOMERS)
             val remoteCustomersSnapshots = queryWithCursor(firestore.collection("customers"), customersCursor).get().await()
             val remoteCustomersMap = mutableMapOf<String, CustomerEntity>()
+            var customersParseFailures = 0
+            var earliestFailedCustomerTs: Timestamp? = null
             for (doc in remoteCustomersSnapshots.documents) {
                 val data = doc.data ?: continue
                 try {
                     val remoteCustomer = CustomerEntity.fromMap(data)
                     if (remoteCustomer.phoneNumber.isBlank()) continue
                     remoteCustomersMap[remoteCustomer.phoneNumber] = remoteCustomer
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
+                    customersParseFailures++
+                    earliestFailedCustomerTs = minTimestamp(earliestFailedCustomerTs, doc.getTimestamp(FIELD_CLOUD_UPDATED_AT))
                     Log.e(TAG, "Error parsing remote customer: ${doc.id}", e)
                 }
             }
@@ -436,15 +472,24 @@ class FirestoreSyncManager @Inject constructor(
             if (customersToInsert.isNotEmpty()) {
                 customerDao.insertCustomers(customersToInsert)
             }
-            advanceCursor(SyncPreferences.COLLECTION_CUSTOMERS, customersCursor, remoteCustomersSnapshots.documents)
+            advanceCursor(
+                collection = SyncPreferences.COLLECTION_CUSTOMERS,
+                previousCursor = customersCursor,
+                docs = remoteCustomersSnapshots.documents,
+                hasParseFailure = customersParseFailures > 0,
+                earliestFailedTimestamp = earliestFailedCustomerTs
+            )
 
             // 3. Sync Chip-Level Outsource Tracking Details
+            var chipParseFailures = 0
+            val failedCollections = mutableListOf<String>()
             try {
                 val chipCursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_CHIP_LEVEL)
                 val remoteChipSnapshots = queryWithCursor(firestore.collection("chiplevel_tracker"), chipCursor).get().await()
                 val remoteChipMap = mutableMapOf<Long, ChipLevelInfo>()
                 val localChipMap = chipLevelRepo.getAllRecords().associateBy { it.jobId }
                 val deletedRemoteChipRecords = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+                var earliestFailedChipTs: Timestamp? = null
                 for (doc in remoteChipSnapshots.documents) {
                     val data = doc.data ?: continue
                     try {
@@ -466,7 +511,11 @@ class FirestoreSyncManager @Inject constructor(
                             uploadChipLevel(localInfo)
                             chipLevelSynced++
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
+                        chipParseFailures++
+                        earliestFailedChipTs = minTimestamp(earliestFailedChipTs, doc.getTimestamp(FIELD_CLOUD_UPDATED_AT))
                         Log.e(TAG, "Error parsing remote chip-level info: ${doc.id}", e)
                     }
                 }
@@ -484,13 +533,21 @@ class FirestoreSyncManager @Inject constructor(
                         }
                     }
                 }
-                advanceCursor(SyncPreferences.COLLECTION_CHIP_LEVEL, chipCursor, remoteChipSnapshots.documents)
+                advanceCursor(
+                    collection = SyncPreferences.COLLECTION_CHIP_LEVEL,
+                    previousCursor = chipCursor,
+                    docs = remoteChipSnapshots.documents,
+                    hasParseFailure = chipParseFailures > 0,
+                    earliestFailedTimestamp = earliestFailedChipTs
+                )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                failedCollections.add("chip-level")
                 Log.w(TAG, "Chip-level sync warning", e)
             }
 
             // 4. Sync Job Events
+            var eventsParseFailures = 0
             try {
                 val eventsCursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_EVENTS)
                 var usedFallbackFullScan = false
@@ -516,6 +573,7 @@ class FirestoreSyncManager @Inject constructor(
                 val eventsToInsert = mutableListOf<JobEventEntity>()
                 val deletedRemoteEvents = mutableListOf<com.google.firebase.firestore.DocumentReference>()
                 var eventsSynced = 0
+                var earliestFailedEventTs: Timestamp? = null
 
                 for (doc in remoteEventsSnap.documents) {
                     val data = doc.data ?: continue
@@ -536,7 +594,13 @@ class FirestoreSyncManager @Inject constructor(
                         } else {
                             deletedRemoteEvents.add(doc.reference)
                         }
-                    } catch (e: Exception) { Log.e(TAG, "Event Sync Error", e) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        eventsParseFailures++
+                        earliestFailedEventTs = minTimestamp(earliestFailedEventTs, doc.getTimestamp(FIELD_CLOUD_UPDATED_AT))
+                        Log.e(TAG, "Event Sync Error: ${doc.id}", e)
+                    }
                 }
                 for ((eventId, remoteEvent) in remoteEventsMap) {
                     if (jobDeletionDao.isPermanentlyDeleted(remoteEvent.jobId)) continue
@@ -564,24 +628,46 @@ class FirestoreSyncManager @Inject constructor(
                         }
                     }
                 }
-                advanceCursor(SyncPreferences.COLLECTION_EVENTS, eventsCursor, remoteEventsSnap.documents)
+                advanceCursor(
+                    collection = SyncPreferences.COLLECTION_EVENTS,
+                    previousCursor = eventsCursor,
+                    docs = remoteEventsSnap.documents,
+                    hasParseFailure = eventsParseFailures > 0,
+                    earliestFailedTimestamp = earliestFailedEventTs
+                )
                 Log.d(TAG, "Sync: eventsSynced=$eventsSynced (incremental=${!isFullEventsPass})")
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                failedCollections.add("events")
                 Log.w(TAG, "Event sync skipped (index may not be ready or network offline)", e)
             }
 
+            val totalParseFailures = jobsParseFailures + customersParseFailures + chipParseFailures + eventsParseFailures
+            val hasPartialFailure = totalParseFailures > 0 || failedCollections.isNotEmpty()
             val syncCompletedAt = System.currentTimeMillis()
-            _lastSyncTime.value = syncCompletedAt
-            syncPreferences.setLastAutoSync(syncCompletedAt)
+            if (!hasPartialFailure) {
+                _lastSyncTime.value = syncCompletedAt
+                syncPreferences.setLastAutoSync(syncCompletedAt)
+            }
+
+            val statusMessage = when {
+                !hasPartialFailure -> "Synchronization completed successfully."
+                totalParseFailures > 0 && failedCollections.isNotEmpty() ->
+                    "Sync incomplete: $totalParseFailures invalid record(s) skipped; failed collections: ${failedCollections.joinToString(", ")}."
+                totalParseFailures > 0 ->
+                    "Sync completed with $totalParseFailures invalid remote record(s) skipped."
+                else ->
+                    "Sync incomplete: failed collections: ${failedCollections.joinToString(", ")}."
+            }
 
             SyncResult(
-                success = true,
+                success = !hasPartialFailure,
                 jobsUpdatedLocally = jobsUpdatedLocally,
                 jobsUploadedToCloud = jobsUploadedToCloud,
                 customersSynced = customersSynced,
                 chipLevelSynced = chipLevelSynced,
-                message = "Synchronization completed successfully.",
+                skippedRecords = totalParseFailures,
+                message = statusMessage,
                 timestamp = syncCompletedAt
             )
         } catch (e: Exception) {

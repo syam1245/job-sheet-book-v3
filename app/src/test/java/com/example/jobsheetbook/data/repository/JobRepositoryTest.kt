@@ -191,15 +191,19 @@ class JobRepositoryTest {
     }
 
     @Test
-    fun `getJobsWithLimit and getFilteredJobsCount preserve status filter when query is non-blank`() = runTest {
+    fun `getJobsWithLimit and getFilteredJobsCount search globally when query is non-blank and keep status when blank`() = runTest {
         every { jobDao.getJobsWithLimit(any(), any(), any(), any(), any(), any()) } returns kotlinx.coroutines.flow.flowOf(emptyList())
         every { jobDao.getFilteredJobsCount(any(), any(), any(), any(), any()) } returns kotlinx.coroutines.flow.flowOf(0)
 
         repository.getJobsWithLimit(query = "  Dell ", status = "Ready", limit = 20).first()
         repository.getFilteredJobsCount(query = "  Dell ", status = "Ready").first()
+        repository.getJobsWithLimit(query = "   ", status = "Ready", limit = 20).first()
+        repository.getFilteredJobsCount(query = "   ", status = "Ready").first()
 
-        verify(exactly = 1) { jobDao.getJobsWithLimit("Dell", "Ready", 20, any(), any(), any()) }
-        verify(exactly = 1) { jobDao.getFilteredJobsCount("Dell", "Ready", any(), any(), any()) }
+        verify(exactly = 1) { jobDao.getJobsWithLimit("Dell", null, 20, any(), any(), any()) }
+        verify(exactly = 1) { jobDao.getFilteredJobsCount("Dell", null, any(), any(), any()) }
+        verify(exactly = 1) { jobDao.getJobsWithLimit("", "Ready", 20, any(), any(), any()) }
+        verify(exactly = 1) { jobDao.getFilteredJobsCount("", "Ready", any(), any(), any()) }
     }
 
     @Test

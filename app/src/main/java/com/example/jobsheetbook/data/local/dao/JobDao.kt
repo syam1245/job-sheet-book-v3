@@ -171,9 +171,10 @@ interface JobDao {
     @Query("""
         SELECT * FROM jobs 
         WHERE isDeleted = 0
-        AND (:status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
+        AND (:query != '' OR :status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
-            :status IS NULL 
+            :query != ''
+            OR :status IS NULL 
             OR (:status = 'Newest' AND status NOT IN ('Delivered', 'Return')) 
             OR (:status = 'Old-Jobs' AND createdAt < :ninetyDaysAgo) 
             OR (:status = 'Chip-Level' AND (status LIKE '%Chip%Level%' OR status LIKE '%chip%level%')) 
@@ -207,9 +208,10 @@ interface JobDao {
     @Query("""
         SELECT COUNT(*) FROM jobs 
         WHERE isDeleted = 0
-        AND (:status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
+        AND (:query != '' OR :status IS NULL OR :status IN ('Old-Jobs', 'Delivered', 'Return') OR isArchived = 0)
         AND (
-            :status IS NULL 
+            :query != ''
+            OR :status IS NULL 
             OR (:status = 'Newest' AND status NOT IN ('Delivered', 'Return')) 
             OR (:status = 'Old-Jobs' AND createdAt < :ninetyDaysAgo) 
             OR (:status = 'Chip-Level' AND (status LIKE '%Chip%Level%' OR status LIKE '%chip%level%')) 

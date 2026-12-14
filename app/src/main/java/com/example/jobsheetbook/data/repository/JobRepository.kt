@@ -151,18 +151,22 @@ class JobRepository @Inject constructor(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getJobsWithLimit(query: String = "", status: String? = null, limit: Int = 20): Flow<List<Job>> =
         currentDayFlow().flatMapLatest {
+            val trimmedQuery = query.trim()
+            val effectiveStatus = if (trimmedQuery.isNotEmpty()) null else status
             val ninetyDaysAgo = ninetyDaysAgoMillis()
             val (tomorrowStart, thirdDayStart) = urgentDateBounds()
-            jobDao.getJobsWithLimit(query.trim(), status, limit, ninetyDaysAgo, tomorrowStart, thirdDayStart)
+            jobDao.getJobsWithLimit(trimmedQuery, effectiveStatus, limit, ninetyDaysAgo, tomorrowStart, thirdDayStart)
                 .map { list -> list.map { it.toDomain() } }
         }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getFilteredJobsCount(query: String = "", status: String? = null): Flow<Int> =
         currentDayFlow().flatMapLatest {
+            val trimmedQuery = query.trim()
+            val effectiveStatus = if (trimmedQuery.isNotEmpty()) null else status
             val ninetyDaysAgo = ninetyDaysAgoMillis()
             val (tomorrowStart, thirdDayStart) = urgentDateBounds()
-            jobDao.getFilteredJobsCount(query.trim(), status, ninetyDaysAgo, tomorrowStart, thirdDayStart)
+            jobDao.getFilteredJobsCount(trimmedQuery, effectiveStatus, ninetyDaysAgo, tomorrowStart, thirdDayStart)
         }
 
     fun getNewestJobsCount(): Flow<Int> = jobDao.getNewestJobsCount()
@@ -479,6 +483,10 @@ class JobRepository @Inject constructor(
 
     fun getEventsForJob(jobId: Long): Flow<List<JobEventEntity>> {
         return jobEventDao.getEventsForJob(jobId)
+    }
+
+    suspend fun getLatestDeliveredEvent(jobId: Long): JobEventEntity? {
+        return jobEventDao.getLatestDeliveredEvent(jobId)
     }
 
     suspend fun insertEvent(event: JobEventEntity) {

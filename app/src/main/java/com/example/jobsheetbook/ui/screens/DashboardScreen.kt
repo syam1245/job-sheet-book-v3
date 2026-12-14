@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -590,7 +591,7 @@ private fun SearchBarSection(
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                 focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                unfocusedBorderColor = Color(0xFF60A5FA).copy(alpha = 0.40f),
                 focusedBorderColor = MaterialTheme.colorScheme.secondary,
                 cursorColor = MaterialTheme.colorScheme.secondary,
                 focusedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -817,13 +818,28 @@ fun JobCard(
     }
 
     val isReady = job.rawStatus == "Ready"
+    val isDelivered = job.rawStatus.equals("Delivered", ignoreCase = true)
+    val isReturn = job.rawStatus.startsWith("Return", ignoreCase = true)
+
+    val cardContainerColor = when {
+        isDelivered -> StatusDelivered.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.surface)
+        isReturn -> StatusReturned.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.surface)
+        else -> MaterialTheme.colorScheme.surface
+    }
+
+    val cardBorderColor = when {
+        isReady -> StatusReady.copy(alpha = 0.5f)
+        isDelivered -> StatusDelivered.copy(alpha = 0.35f)
+        isReturn -> StatusReturned.copy(alpha = 0.35f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
 
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = cardContainerColor),
         border = BorderStroke(
             width = if (isReady) 1.5.dp else 1.dp,
-            color = if (isReady) StatusReady.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
+            color = cardBorderColor
         ),
         modifier = modifier
             .fillMaxWidth()
