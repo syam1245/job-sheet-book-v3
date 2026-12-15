@@ -627,7 +627,7 @@ class JobViewModel @Inject constructor(
             state.copy(
                 finalCost = parsedCost,
                 finalCostEdited = true,
-                finalCostManualOverride = state.finalCostManualOverride || state.hasTrackerRow || state.isChipLevelStatus
+                finalCostManualOverride = state.finalCostManualOverride || (state.hasTrackerRow && state.trackerFinalCost > 0)
             )
         }
     }

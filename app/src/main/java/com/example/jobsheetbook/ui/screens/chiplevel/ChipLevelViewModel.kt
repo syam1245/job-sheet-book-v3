@@ -210,7 +210,8 @@ class ChipLevelViewModel @Inject constructor(
                 tmJobId = tmJobId,
                 workDone = workDone,
                 tmCost = tmCost,
-                finalCost = finalCost
+                finalCost = finalCost,
+                clearManualOverride = finalCost > 0
             )
         }
     }

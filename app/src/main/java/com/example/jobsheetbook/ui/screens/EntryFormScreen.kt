@@ -220,8 +220,10 @@ fun EntryFormScreen(
                         enabled = isFormValid && !uiState.isSaving,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            containerColor = if (uiState.isQuickMode) StatusDelivered else MaterialTheme.colorScheme.secondary,
+                            contentColor = Color.White,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                         ),
                         contentPadding = PaddingValues(vertical = 16.dp)
                     ) {

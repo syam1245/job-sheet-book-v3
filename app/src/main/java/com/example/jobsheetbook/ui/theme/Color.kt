@@ -52,6 +52,9 @@ val TechMechIdSemanticDark = Color(0xFFFF8A65)  // Theme.kt (TechMech ID text, d
 val DateTimeLight = Color(0xFF757575) // EntryFormScreen.kt, JobPreviewScreen.kt (light mode timestamps)
 val DateTimeDark = Color(0xFF9E9E9E)  // EntryFormScreen.kt, JobPreviewScreen.kt (dark mode timestamps)
 
+// Uniform soft steel-blue for JobPreview section headers & created metadata
+val SectionHeaderLite = Color(0xFF5B8EC4)
+
 // ── Surface Palette ──
 val SurfaceDark = Color(0xFF121212)         // Theme.kt (dark mode elevated cards, sheets, bottom nav on OLED black)
 val SurfaceCard = Color(0xFF1C1C1C)         // Theme.kt (dark mode surfaceVariant / inset containers)

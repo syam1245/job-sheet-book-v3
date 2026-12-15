@@ -1,41 +1,71 @@
 package com.example.jobsheetbook.ui.screens
 
 import android.content.Intent
-import android.net.Uri
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.Inventory
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.jobsheetbook.ui.screens.chiplevel.ChipLevelViewModel
-import com.example.jobsheetbook.ui.screens.chiplevel.components.*
-import com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem
-import com.example.jobsheetbook.ui.viewmodel.TechMechPipelineSummary
+import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechCard
+import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechDetailsSheet
+import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechEnquirySheet
+import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechStageSummary
+import com.example.jobsheetbook.ui.screens.chiplevel.components.rememberTechMechEnquiryLabels
 import com.example.jobsheetbook.util.PdfGenerator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChipLevelTrackerScreen(
     onBack: () -> Unit,
@@ -54,172 +84,111 @@ fun ChipLevelTrackerScreen(
         jobs.firstOrNull { it.job.jobId == id }
     }
     val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     Scaffold(
-        containerColor = colorScheme.background,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colorScheme.background)
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 12.dp, bottom = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Column {
-                            Text(
-                                "TechMech Tracker",
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = colorScheme.onSurface
-                            )
-                            Text(
-                                "Chip-level pipeline",
-                                fontSize = 12.sp,
-                                color = colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val context = LocalContext.current
-                        val coroutineScope = rememberCoroutineScope()
-                        IconButton(onClick = {
-                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                val file = PdfGenerator.generateChipLevelReportPdf(context, jobs)
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    if (file == null) {
-                                        android.widget.Toast.makeText(context, "Failed to generate PDF report", android.widget.Toast.LENGTH_SHORT).show()
-                                        return@withContext
-                                    }
-                                    try {
-                                        val uri = androidx.core.content.FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(uri, "application/pdf")
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(intent, "Open TechMech Report"))
-                                    } catch (e: android.content.ActivityNotFoundException) {
-                                        android.widget.Toast.makeText(context, context.getString(com.example.jobsheetbook.R.string.no_app_to_open_link), android.widget.Toast.LENGTH_SHORT).show()
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
-                                        android.widget.Toast.makeText(context, "Unable to open PDF report", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }) {
-                            Icon(
-                                Icons.Outlined.Inventory, // Document/Report icon
-                                contentDescription = "Generate PDF Report",
-                                tint = colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        containerColor = colorScheme.background
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(bottom = 100.dp)
+            contentPadding = PaddingValues(bottom = 88.dp)
         ) {
-            // ── Single Compact Summary Strip ──
+            // ── Top Bar matching Dashboard aesthetic ──
             item {
-                TechMechStageSummary(pipeline = pipeline)
+                TrackerTopBar(
+                    onBack = onBack,
+                    onExportPdf = {
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val file = PdfGenerator.generateChipLevelReportPdf(context, jobs)
+                            withContext(Dispatchers.Main) {
+                                if (file == null) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Failed to generate PDF report",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@withContext
+                                }
+                                try {
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        file
+                                    )
+                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(uri, "application/pdf")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "Open TechMech Report"))
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        context.getString(com.example.jobsheetbook.R.string.no_app_to_open_link),
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (e: Exception) {
+                                    e.printStackTrace()
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Unable to open PDF report",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                )
             }
 
-            // ── Filter Pills Row ──
+            // ── Interactive Pipeline Overview Strip ──
             item {
-                FilterPillsRow(
+                TechMechStageSummary(
                     pipeline = pipeline,
                     currentFilter = currentFilter,
                     onFilterChange = viewModel::onFilterChange
                 )
-                Spacer(Modifier.height(12.dp))
             }
 
             // ── Search Bar ──
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = viewModel::onSearchQueryChange,
-                        modifier = Modifier.weight(1f).height(50.dp),
-                        placeholder = {
-                            Text(
-                                "Search jobs...",
-                                fontSize = 13.sp,
-                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colorScheme.surface,
-                            unfocusedContainerColor = colorScheme.surface,
-                            focusedBorderColor = colorScheme.secondary,
-                            unfocusedBorderColor = colorScheme.outlineVariant,
-                            focusedTextColor = colorScheme.onSurface,
-                            unfocusedTextColor = colorScheme.onSurface
-                        )
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
+                TrackerSearchBar(
+                    query = searchQuery,
+                    onQueryChange = viewModel::onSearchQueryChange
+                )
             }
 
-            // ── Job Cards ──
+            // ── Section Header + Count + Active Filter Chip ──
+            item {
+                TrackerListHeader(
+                    searchQuery = searchQuery,
+                    currentFilter = currentFilter,
+                    resultCount = jobs.size,
+                    onClearFilter = { viewModel.onFilterChange("All") }
+                )
+            }
+
+            // ── Job Cards / Empty State ──
             if (jobs.isEmpty()) {
                 item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "No jobs found",
-                            color = colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp
-                        )
-                    }
+                    TrackerEmptyState(
+                        hasSearch = searchQuery.isNotBlank(),
+                        hasStageFilter = !currentFilter.equals("All", ignoreCase = true),
+                        currentFilter = currentFilter,
+                        onClearSearch = { viewModel.onSearchQueryChange("") },
+                        onResetFilter = { viewModel.onFilterChange("All") }
+                    )
                 }
             } else {
                 items(jobs, key = { it.job.jobId }) { item ->
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        TechMechCard(
-                            item = item,
-                            onClick = { selectedJobIdForDetails = item.job.jobId },
-                            onLongClick = { viewModel.onJobCardLongClick(item.job, enquiryLabels) }
-                        )
-                    }
+                    TechMechCard(
+                        item = item,
+                        onClick = { selectedJobIdForDetails = item.job.jobId },
+                        onLongClick = { viewModel.onJobCardLongClick(item.job, enquiryLabels) },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
                 }
             }
         }
@@ -230,6 +199,10 @@ fun ChipLevelTrackerScreen(
         TechMechDetailsSheet(
             item = item,
             onDismiss = { selectedJobIdForDetails = null },
+            onOpenFullJob = {
+                selectedJobIdForDetails = null
+                onNavigateToJob(item.job.jobId)
+            },
             onSaveDetails = { tmJobId, tmCost, finalCost, workDone ->
                 viewModel.saveChipLevelDetails(item.job.jobId, tmJobId, tmCost, finalCost, workDone)
             }
@@ -246,68 +219,298 @@ fun ChipLevelTrackerScreen(
 }
 
 @Composable
-private fun FilterPillsRow(
-    pipeline: TechMechPipelineSummary,
-    currentFilter: String,
-    onFilterChange: (String) -> Unit
+private fun TrackerTopBar(
+    onBack: () -> Unit,
+    onExportPdf: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-
-    val filterItems = listOf(
-        Triple("All",                pipeline.atTechMech + pipeline.backInShop, colorScheme.secondary),
-        Triple("At TechMech",        pipeline.atTechMech,                       AtTechMechAmber),
-        Triple("Need follow-up",     pipeline.needsFollowUp,                    FollowUpOrange),
-        Triple("Overdue",            pipeline.overdue,                          OverdueRed),
-        Triple("Back from TechMech", pipeline.backInShop,                       BackInGreen),
-    )
-
-    LazyRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        items(filterItems) { (label, count, accentColor) ->
-            val isSelected = currentFilter.equals(label, ignoreCase = true)
-            val bgColor    = if (isSelected) accentColor.copy(alpha = 0.15f) else colorScheme.surface
-            val borderColor = if (isSelected) accentColor else colorScheme.outlineVariant
-            val textColor  = if (isSelected) accentColor else colorScheme.onSurfaceVariant
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = colorScheme.onSurface
+                )
+            }
+            Column(modifier = Modifier.padding(start = 2.dp, end = 8.dp)) {
+                Text(
+                    text = "TechMech Tracker",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                        letterSpacing = (-0.35).sp
+                    ),
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Chip-level pipeline",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
 
-            Box(
-                modifier = Modifier
-                    .background(bgColor, RoundedCornerShape(12.dp))
-                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-                    .clickable { onFilterChange(label) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+        FilledTonalButton(
+            onClick = onExportPdf,
+            modifier = Modifier.heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = colorScheme.primaryContainer,
+                contentColor = colorScheme.onPrimaryContainer
+            )
+        ) {
+            Icon(
+                imageVector = Icons.Default.PictureAsPdf,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("PDF", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun TrackerSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = {
+                Text(
+                    text = "Search job ID, TM#, customer, phone or model",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear search",
+                            tint = colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = colorScheme.surface,
+                focusedContainerColor = colorScheme.surface,
+                unfocusedBorderColor = Color(0xFF60A5FA).copy(alpha = 0.40f),
+                focusedBorderColor = colorScheme.secondary,
+                cursorColor = colorScheme.secondary,
+                focusedTextColor = colorScheme.onSurface,
+                unfocusedTextColor = colorScheme.onSurface
+            )
+        )
+    }
+}
+
+@Composable
+private fun TrackerListHeader(
+    searchQuery: String,
+    currentFilter: String,
+    resultCount: Int,
+    onClearFilter: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isSearching = searchQuery.isNotBlank()
+    val hasStageFilter = !currentFilter.equals("All", ignoreCase = true)
+
+    val title = when {
+        isSearching -> "Search results"
+        currentFilter.equals("At TechMech", ignoreCase = true) -> "At TechMech"
+        currentFilter.equals("Need follow-up", ignoreCase = true) -> "Needs follow-up"
+        currentFilter.equals("Overdue", ignoreCase = true) -> "Overdue"
+        currentFilter.equals("Back from TechMech", ignoreCase = true) -> "Back in shop"
+        else -> "Tracked jobs"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = colorScheme.onSurface
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colorScheme.surfaceVariant
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Text(
+                    text = "$resultCount ${if (resultCount == 1) "job" else "jobs"}",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (isSearching || hasStageFilter) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (isSearching) {
                     Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = textColor
+                        text = "For \"$searchQuery\"",
+                        modifier = Modifier.weight(1f, fill = !hasStageFilter),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (count > 0) {
-                        Box(
-                            modifier = Modifier
-                                .background(
-                                    if (isSelected) accentColor else colorScheme.surfaceVariant,
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .border(1.dp, borderColor.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
+                }
+                if (hasStageFilter) {
+                    Surface(
+                        onClick = onClearFilter,
+                        shape = RoundedCornerShape(12.dp),
+                        color = colorScheme.primaryContainer,
+                        contentColor = colorScheme.onPrimaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = count.toString(),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) Color.White else colorScheme.onSurfaceVariant
+                                text = currentFilter,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear $currentFilter filter",
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackerEmptyState(
+    hasSearch: Boolean,
+    hasStageFilter: Boolean,
+    currentFilter: String,
+    onClearSearch: () -> Unit,
+    onResetFilter: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 240.dp)
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = colorScheme.primaryContainer,
+            modifier = Modifier.size(64.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (hasSearch) Icons.Default.Search else Icons.Outlined.Memory,
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp),
+                    tint = colorScheme.onPrimaryContainer
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = when {
+                hasSearch && hasStageFilter -> "No jobs match both filters"
+                hasSearch -> "No matching TechMech jobs"
+                hasStageFilter -> "No ${currentFilter.lowercase()} jobs"
+                else -> "No chip-level jobs tracked"
+            },
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colorScheme.onSurface
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = when {
+                hasSearch && hasStageFilter -> "Try clearing the search or switching stages."
+                hasSearch -> "Try another job ID, TM#, customer, or device model."
+                hasStageFilter -> "Switch back to All to view all tracked jobs."
+                else -> "Jobs marked Chip-Level will appear here automatically."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = colorScheme.onSurfaceVariant
+        )
+        if (hasSearch || hasStageFilter) {
+            Spacer(Modifier.height(10.dp))
+            TextButton(
+                onClick = {
+                    if (hasSearch) onClearSearch()
+                    if (hasStageFilter) onResetFilter()
+                }
+            ) {
+                Text(
+                    when {
+                        hasSearch && hasStageFilter -> "Clear search and filter"
+                        hasSearch -> "Clear search"
+                        else -> "Show all tracked jobs"
+                    }
+                )
             }
         }
     }

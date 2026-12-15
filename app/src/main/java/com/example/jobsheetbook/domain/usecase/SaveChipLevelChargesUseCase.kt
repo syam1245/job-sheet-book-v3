@@ -16,7 +16,8 @@ class SaveChipLevelChargesUseCase @Inject constructor(
         tmJobId: String,
         workDone: String,
         tmCost: Int,
-        finalCost: Int
+        finalCost: Int,
+        clearManualOverride: Boolean = false
     ) {
         val existing = chipLevelRepo.getChipLevelInfo(jobId)
         val info = ChipLevelInfo(
@@ -30,6 +31,22 @@ class SaveChipLevelChargesUseCase @Inject constructor(
             pickedUpAt = existing?.pickedUpAt ?: System.currentTimeMillis()
         )
         chipLevelRepo.saveChipLevelInfo(info)
+
+        val job = jobRepository.getJobById(jobId)
+        if (
+            job != null &&
+            finalCost > 0 &&
+            (!job.finalCostManualOverride || clearManualOverride) &&
+            (job.finalCost != finalCost || (clearManualOverride && job.finalCostManualOverride))
+        ) {
+            manageJobUseCase.updateJob(
+                job.copy(
+                    finalCost = finalCost,
+                    finalCostManualOverride = false
+                )
+            )
+        }
+
         jobRepository.uploadChipLevelInfo(info)
         jobRepository.insertEvent(
             JobEventEntity(
@@ -38,10 +55,5 @@ class SaveChipLevelChargesUseCase @Inject constructor(
                 description = "TechMech Update: Cost set to ₹$tmCost / Notes added: $workDone"
             )
         )
-
-        val job = jobRepository.getJobById(jobId)
-        if (job != null && !job.finalCostManualOverride && finalCost > 0 && job.finalCost != finalCost) {
-            manageJobUseCase.updateJob(job.copy(finalCost = finalCost))
-        }
     }
 }

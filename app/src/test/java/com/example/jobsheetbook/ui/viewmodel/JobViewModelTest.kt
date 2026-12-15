@@ -1442,4 +1442,18 @@ class JobViewModelTest {
 
         coVerify(exactly = 0) { repository.insertEvent(any()) }
     }
+
+    @Test
+    fun `editing finalCost on chip-level job without tracker finalCost does not lock manual override`() = runTest(testDispatcher) {
+        val chipJob = mockJob(JobStatus.CHIP_LEVEL).copy(jobId = 77L, finalCost = 1000)
+        val emptyTrackerInfo = ChipLevelInfo(jobId = 77L, tmJobId = "", tmCost = 0, finalCost = 0, workDone = "")
+        coEvery { repository.getJobById(77L) } returns chipJob
+        coEvery { chipLevelRepo.getChipLevelInfo(77L) } returns emptyTrackerInfo
+
+        viewModel.loadJobForEditing(77L)
+        advanceUntilIdle()
+
+        viewModel.onFinalCostChange("1200")
+        assertFalse(viewModel.jobFormUiState.value.finalCostManualOverride)
+    }
 }

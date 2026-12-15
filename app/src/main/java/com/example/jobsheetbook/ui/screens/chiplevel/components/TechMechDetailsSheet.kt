@@ -11,7 +11,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,6 +40,7 @@ import kotlinx.coroutines.launch
 fun TechMechDetailsSheet(
     item: ChipLevelJobItem,
     onDismiss: () -> Unit,
+    onOpenFullJob: (() -> Unit)? = null,
     onSaveDetails: (tmJobId: String, tmCost: Int, finalCost: Int, workDone: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -45,13 +48,11 @@ fun TechMechDetailsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colorScheme = MaterialTheme.colorScheme
 
-    val initialFinalCost = if (item.info.finalCost > 0) {
-        item.info.finalCost
-    } else if (!item.job.finalCostManualOverride) {
-        item.job.finalCost
-    } else {
-        0
-    }
+    val initialFinalCost = CostUtil.resolveFinalCost(
+        jobFinalCost = item.job.finalCost,
+        trackerFinalCost = item.info.finalCost,
+        isManualOverride = item.job.finalCostManualOverride
+    )
     var isEditing by remember(item.job.jobId) { mutableStateOf(false) }
     var tmJobId by remember(item.job.jobId) { mutableStateOf(item.info.tmJobId) }
     var workDone by remember(item.job.jobId) { mutableStateOf(item.info.workDone) }
@@ -139,14 +140,14 @@ fun TechMechDetailsSheet(
                         lineHeight = 26.sp
                     )
                 }
-                val dialNumber = PhoneNormalizer.toDialNumber(item.job.customerPhone)
-                if (item.job.customerPhone.isNotBlank() && dialNumber != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                            .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                            .clickable {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val dialNumber = PhoneNormalizer.toDialNumber(item.job.customerPhone)
+                    if (item.job.customerPhone.isNotBlank() && dialNumber != null) {
+                        Surface(
+                            onClick = {
                                 val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNumber"))
                                 try {
                                     context.startActivity(intent)
@@ -154,9 +155,33 @@ fun TechMechDetailsSheet(
                                     android.widget.Toast.makeText(context, "No dialer app found on this device", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("📞", fontSize = 18.sp)
+                            modifier = Modifier.size(44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = colorScheme.surfaceVariant,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outlineVariant)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Phone,
+                                    contentDescription = "Call customer",
+                                    tint = com.example.jobsheetbook.ui.theme.LocalSemanticTypography.current.phone,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (onOpenFullJob != null) {
+                        FilledTonalIconButton(
+                            onClick = onOpenFullJob,
+                            modifier = Modifier.size(44.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Open full job",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -286,7 +311,8 @@ private fun TechMechEditForm(
             workDone != item.info.workDone ||
             currentTmCost != item.info.tmCost ||
             currentFinalCost != item.info.finalCost
-    val isFinalCostMismatch = !item.job.finalCostManualOverride && currentFinalCost != item.job.finalCost
+    val isFinalCostMismatch = currentFinalCost != item.job.finalCost &&
+        (!item.job.finalCostManualOverride || currentFinalCost > 0)
     val isSaveEnabled = isFieldChanged || isFinalCostMismatch
 
     Column(

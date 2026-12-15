@@ -229,4 +229,25 @@ class SaveChipLevelChargesUseCaseTest {
         coVerify { jobRepository.insertEvent(any()) }
         coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
     }
+
+    @Test
+    fun `updates job finalCost and clears manual override when clearManualOverride is true`() = runTest {
+        val job = mockJob(finalCost = 1000, finalCostManualOverride = true)
+        coEvery { jobRepository.getJobById(1L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(1L) } returns null
+
+        useCase.execute(
+            jobId = 1L,
+            tmJobId = "TM-105",
+            workDone = "Board repair",
+            tmCost = 600,
+            finalCost = 1800,
+            clearManualOverride = true
+        )
+
+        val updatedJobSlot = slot<Job>()
+        coVerify(exactly = 1) { manageJobUseCase.updateJob(capture(updatedJobSlot)) }
+        assertEquals(1800, updatedJobSlot.captured.finalCost)
+        assertFalse(updatedJobSlot.captured.finalCostManualOverride)
+    }
 }

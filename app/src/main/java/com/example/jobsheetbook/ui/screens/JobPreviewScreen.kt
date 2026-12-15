@@ -151,11 +151,41 @@ fun JobPreviewScreen(
                     actionIconContentColor = MaterialTheme.colorScheme.onBackground
                 ),
                 actions = {
+                    val editColor = LocalSemanticTypography.current.brand
+                    val deleteColor = com.example.jobsheetbook.ui.screens.chiplevel.components.OverdueRed
+                    val shareColor = LocalSemanticTypography.current.phone
+
                     IconButton(onClick = { onEditClick(jobId) }) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Job")
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(editColor.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Edit Job",
+                                tint = editColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     IconButton(onClick = { showDeleteDialog = true }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete Job")
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(deleteColor.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Delete Job",
+                                tint = deleteColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     val whatsAppDigits = PhoneNormalizer.toWhatsAppDigits(job?.customerPhone)
                     if (!job?.customerPhone.isNullOrBlank() && whatsAppDigits != null) {
@@ -175,7 +205,20 @@ fun JobPreviewScreen(
                                 }
                             }
                         }) {
-                            Icon(Icons.Default.Share, contentDescription = "WhatsApp Receipt")
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(shareColor.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Share,
+                                    contentDescription = "WhatsApp Receipt",
+                                    tint = shareColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -432,7 +475,11 @@ fun JobPreviewScreen(
                 }
 
                 // ── Device Details ──
-                SectionCard(icon = Icons.Outlined.Devices, title = "Device Details") {
+                SectionCard(
+                    icon = Icons.Outlined.Devices,
+                    title = "Device Details",
+                    headerColor = SectionHeaderLite
+                ) {
                     DetailRow("Type", currentJob.itemType)
                     DetailRow("Make", currentJob.make, valueColor = LocalSemanticTypography.current.brand)
                     DetailRow("Model", currentJob.model)
@@ -503,7 +550,11 @@ fun JobPreviewScreen(
 
                 // ── Services and Spares ──
                 if (currentJob.lineItems.isNotEmpty()) {
-                    SectionCard(icon = Icons.Outlined.Build, title = stringResource(R.string.title_services_and_spares)) {
+                    SectionCard(
+                        icon = Icons.Outlined.Build,
+                        title = stringResource(R.string.title_services_and_spares),
+                        headerColor = SectionHeaderLite
+                    ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -560,7 +611,11 @@ fun JobPreviewScreen(
 
                 // ── Remarks ──
                 if (currentJob.remarks.isNotBlank()) {
-                    SectionCard(icon = Icons.AutoMirrored.Outlined.Notes, title = "Remarks") {
+                    SectionCard(
+                        icon = Icons.AutoMirrored.Outlined.Notes,
+                        title = "Remarks",
+                        headerColor = SectionHeaderLite
+                    ) {
                         Text(currentJob.remarks, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -598,7 +653,11 @@ fun JobPreviewScreen(
                 }
 
                 // ── History Timeline ──
-                SectionCard(icon = Icons.Outlined.History, title = "History Log") {
+                SectionCard(
+                    icon = Icons.Outlined.History,
+                    title = "History Log",
+                    headerColor = SectionHeaderLite
+                ) {
                     if (events.isEmpty()) {
                         Text("No history recorded yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
                     } else {
@@ -655,21 +714,21 @@ fun JobPreviewScreen(
                 ) {
                     Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("Created", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            Text("Created", style = MaterialTheme.typography.labelSmall, color = SectionHeaderLite.copy(alpha = 0.85f))
                             Text(
                                 SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(currentJob.createdAt)), 
                                 style = MaterialTheme.typography.bodyMedium, 
                                 fontWeight = FontWeight.Medium,
-                                color = if (isDark) DateTimeDark else DateTimeLight
+                                color = SectionHeaderLite
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Time", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                            Text("Time", style = MaterialTheme.typography.labelSmall, color = SectionHeaderLite.copy(alpha = 0.85f))
                             Text(
                                 SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(currentJob.createdAt)), 
                                 style = MaterialTheme.typography.bodyMedium, 
                                 fontWeight = FontWeight.Medium,
-                                color = if (isDark) DateTimeDark else DateTimeLight
+                                color = SectionHeaderLite
                             )
                         }
                     }
@@ -684,7 +743,12 @@ fun JobPreviewScreen(
 }
 
 @Composable
-private fun SectionCard(icon: ImageVector, title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun SectionCard(
+    icon: ImageVector,
+    title: String,
+    headerColor: Color = MaterialTheme.colorScheme.primary,
+    content: @Composable ColumnScope.() -> Unit
+) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -693,9 +757,9 @@ private fun SectionCard(icon: ImageVector, title: String, content: @Composable C
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = headerColor)
                 Spacer(Modifier.width(10.dp))
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = headerColor)
             }
             Spacer(Modifier.height(12.dp))
             content()
