@@ -9,10 +9,12 @@ import com.example.jobsheetbook.domain.workday.MissedWorkDay
 import com.example.jobsheetbook.domain.workday.MonthSummary
 import com.example.jobsheetbook.domain.workday.WorkDayAnalyzer
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,12 +44,27 @@ class WorkDayViewModel @Inject constructor(
         Calendar.getInstance().let { it.get(Calendar.YEAR) to it.get(Calendar.MONTH) }
     )
 
+    private fun midnightTickFlow(): Flow<Unit> = flow {
+        while (true) {
+            emit(Unit)
+            val nextMidnight = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 1)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            kotlinx.coroutines.delay((nextMidnight - System.currentTimeMillis()).coerceAtLeast(1_000L))
+        }
+    }
+
     val uiState: StateFlow<WorkDayUiState> = combine(
         selectedYearMonth,
         jobDao.getAllActiveJobCreationTimestamps(),
         jobEventDao.getAllActiveEventTimestamps(),
-        workDayRepository.activeWorkDays
-    ) { (year, month), jobTimestamps, eventTimestamps, workDays ->
+        workDayRepository.activeWorkDays,
+        midnightTickFlow()
+    ) { (year, month), jobTimestamps, eventTimestamps, workDays, _ ->
         val summary = WorkDayAnalyzer.buildMonthSummary(
             year = year,
             monthZeroBased = month,

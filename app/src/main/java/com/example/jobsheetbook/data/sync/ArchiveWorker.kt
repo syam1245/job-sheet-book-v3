@@ -9,6 +9,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import androidx.room.withTransaction
+import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
 import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
@@ -19,6 +21,7 @@ import dagger.assisted.AssistedInject
 class ArchiveWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
+    private val appDatabase: AppDatabase,
     private val jobDao: JobDao,
     private val syncOutboxDao: SyncOutboxDao
 ) : CoroutineWorker(context, params) {
@@ -29,19 +32,24 @@ class ArchiveWorker @AssistedInject constructor(
             val now = System.currentTimeMillis()
             val sevenDaysAgo = now - (7L * 24 * 60 * 60 * 1000L)
 
-            val archiveIds = jobDao.getJobIdsEligibleForArchive(sevenDaysAgo)
-            val archivedCount = jobDao.markJobsArchivedByIds(archiveIds, now)
+            val archivedCount = appDatabase.withTransaction {
+                val archiveIds = jobDao.getJobIdsEligibleForArchive(sevenDaysAgo)
+                val count = jobDao.markJobsArchivedByIds(archiveIds, now)
+                if (count > 0) {
+                    syncOutboxDao.upsertAll(
+                        archiveIds.map { jobId ->
+                            SyncOutboxEntity(
+                                outboxKey = SyncOutboxEntity.jobKey(jobId),
+                                entityType = SyncOutboxEntity.TYPE_JOB,
+                                entityId = jobId.toString(),
+                                updatedAt = now
+                            )
+                        }
+                    )
+                }
+                count
+            }
             if (archivedCount > 0) {
-                syncOutboxDao.upsertAll(
-                    archiveIds.map { jobId ->
-                        SyncOutboxEntity(
-                            outboxKey = SyncOutboxEntity.jobKey(jobId),
-                            entityType = SyncOutboxEntity.TYPE_JOB,
-                            entityId = jobId.toString(),
-                            updatedAt = now
-                        )
-                    }
-                )
 
                 val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
                     .setConstraints(

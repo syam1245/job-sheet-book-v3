@@ -21,5 +21,8 @@ data class LineItem(
     @SerializedName("unitPrice") val unitPrice: Int = 0,
     @SerializedName("accountsCostSnapshot") val accountsCostSnapshot: Int? = null
 ) {
-    val lineTotal: Int get() = quantity * unitPrice
+    val lineTotal: Int
+        get() = (quantity.coerceAtLeast(0).toLong() * unitPrice.coerceAtLeast(0).toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
 }

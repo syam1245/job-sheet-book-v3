@@ -7,11 +7,22 @@ object LineItemMath {
     const val DEFAULT_SERVICE_CHARGE = 500
 
     fun calculateTotal(items: List<LineItem>): Int {
-        return items.sumOf { it.quantity * it.unitPrice }
+        var total = 0L
+        for (item in items) {
+            total += item.quantity.coerceAtLeast(0).toLong() * item.unitPrice.coerceAtLeast(0).toLong()
+            if (total >= Int.MAX_VALUE) return Int.MAX_VALUE
+        }
+        return total.toInt()
     }
 
     fun calculatePartsSubtotal(items: List<LineItem>): Int {
-        return items.filter { it.kind == LineItemKind.SPARE }.sumOf { it.quantity * it.unitPrice }
+        var total = 0L
+        for (item in items) {
+            if (item.kind != LineItemKind.SPARE) continue
+            total += item.quantity.coerceAtLeast(0).toLong() * item.unitPrice.coerceAtLeast(0).toLong()
+            if (total >= Int.MAX_VALUE) return Int.MAX_VALUE
+        }
+        return total.toInt()
     }
 
     fun defaultServiceCharge(items: List<LineItem>): Int {

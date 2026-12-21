@@ -33,6 +33,8 @@ class SaveChipLevelChargesUseCase @Inject constructor(
             pickedUp = isPickedUp,
             pickedUpAt = if (isPickedUp) (existing?.pickedUpAt ?: System.currentTimeMillis()) else null
         )
+        // Enqueue outbox BEFORE mutating SharedPreferences so a crash between writes cannot drop sync.
+        jobRepository.enqueueChipUpload(jobId)
         val savedInfo = chipLevelRepo.saveChipLevelInfo(info)
         // Upload/enqueue the exact stamped record immediately so a subsequent updateJob() error cannot lose sync state.
         jobRepository.uploadChipLevelInfo(savedInfo)

@@ -1,6 +1,8 @@
 package com.example.jobsheetbook.data.sync
 
 import android.util.Log
+import androidx.room.withTransaction
+import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.ComponentRateDao
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
@@ -27,6 +29,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
@@ -39,6 +42,7 @@ import org.junit.Test
 
 class FirestoreSyncManagerTest {
 
+    private val appDatabase = mockk<AppDatabase>(relaxed = true)
     private val firestore = mockk<FirebaseFirestore>(relaxed = true)
     private val authManager = mockk<FirebaseAuthManager>(relaxed = true)
     private val jobDao = mockk<JobDao>(relaxed = true)
@@ -63,9 +67,15 @@ class FirestoreSyncManagerTest {
         every { Log.e(any(), any()) } returns 0
         every { Log.e(any(), any(), any()) } returns 0
 
+        mockkStatic("androidx.room.RoomDatabaseKt")
+        val txSlot = slot<suspend () -> Any?>()
+        coEvery { appDatabase.withTransaction(capture(txSlot)) } coAnswers {
+            txSlot.captured.invoke()
+        }
         coEvery { authManager.ensureSignedIn() } returns "anon-uid"
         every { syncPreferences.getReservedJobIdBlock() } returns (13000L to 13999L)
         syncManager = FirestoreSyncManager(
+            appDatabase = appDatabase,
             firestore = firestore,
             authManager = authManager,
             jobDao = jobDao,
@@ -83,6 +93,7 @@ class FirestoreSyncManagerTest {
 
     @After
     fun tearDown() {
+        unmockkStatic("androidx.room.RoomDatabaseKt")
         unmockkStatic(Log::class)
     }
 

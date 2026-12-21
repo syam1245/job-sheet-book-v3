@@ -49,6 +49,7 @@ class JobViewModelTest {
         every { android.util.Log.e(any(), any()) } returns 0
         every { android.util.Log.e(any(), any(), any()) } returns 0
         every { appPreferences.themeMode } returns MutableStateFlow(com.example.jobsheetbook.data.local.ThemeMode.SYSTEM)
+        coEvery { manageJobUseCase.updateJob(any()) } returns true
         viewModel = JobViewModel(
             repository, chipLevelRepo, appPreferences, notificationStateRepo,
             partsOrderRepo, dataExportManager, manageJobUseCase, generateReportUseCase,

@@ -433,8 +433,10 @@ class JobViewModel @Inject constructor(
             if (legacyCount > 0) {
                 val jobs = repository.getAllJobs().first()
                 jobs.filter { it.rawStatus.equals("Sent Out", ignoreCase = true) || it.rawStatus.equals("Returned - Awaiting Delivery", ignoreCase = true) }
-                    .forEach { job ->
-                        manageJobUseCase.updateJob(job.copy(status = JobStatus.CHIP_LEVEL, rawStatus = "Chip-Level"))
+                    .forEach { summaryJob ->
+                        // Load full job with devicePassword so migrating status never clears stored credentials.
+                        val fullJob = repository.getJobById(summaryJob.jobId) ?: return@forEach
+                        manageJobUseCase.updateJob(fullJob.copy(status = JobStatus.CHIP_LEVEL, rawStatus = "Chip-Level"))
                     }
             }
             notificationStateRepo.markMigrationComplete(2)
@@ -491,7 +493,7 @@ class JobViewModel @Inject constructor(
                         ""
                     }
                     _jobFormUiState.update { state ->
-                        if (state.isEditing || state.customerNameEdited) state
+                        if (state.isEditing || state.customerNameEdited || state.customerPhone != phone) state
                         else state.copy(customerName = resolvedName)
                     }
                 } catch (e: Exception) {
@@ -655,7 +657,12 @@ class JobViewModel @Inject constructor(
     }
 
     fun onFinalCostChange(cost: String) {
-        val parsedCost = cost.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0
+        val digits = cost.filter { ch -> ch.isDigit() }
+        val parsedCost = if (digits.isEmpty()) {
+            0
+        } else {
+            digits.toLongOrNull()?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt() ?: Int.MAX_VALUE
+        }
         _jobFormUiState.update { state ->
             state.copy(
                 finalCost = parsedCost,
@@ -924,6 +931,7 @@ class JobViewModel @Inject constructor(
             if (restored) {
                 chipLevelRepo.getTombstones().firstOrNull { it.jobId == jobId }?.let { tombstone ->
                     val restoredInfo = tombstone.copy(isDeleted = false)
+                    repository.enqueueChipUpload(jobId)
                     chipLevelRepo.saveChipLevelInfo(restoredInfo)
                     val updatedInfo = chipLevelRepo.getChipLevelInfo(jobId) ?: restoredInfo
                     repository.uploadChipLevelInfo(updatedInfo)
@@ -983,6 +991,10 @@ class JobViewModel @Inject constructor(
     fun updateJobStatus(job: Job, newStatus: String, note: String = "") {
         if (job.isDeleted) return
         val targetStatus = JobStatus.fromString(newStatus)
+        if (targetStatus == JobStatus.UNKNOWN) {
+            android.util.Log.w("JobViewModel", "Ignored transition to unknown status: '$newStatus'")
+            return
+        }
         if (targetStatus == job.status) {
             if (targetStatus == JobStatus.CHIP_LEVEL) {
                 launchSafe(dispatcher) {
@@ -1054,7 +1066,8 @@ class JobViewModel @Inject constructor(
             rawStatus = newStatus,
             isArchived = if (isTerminal) job.isArchived else false
         )
-        manageJobUseCase.updateJob(updatedJob)
+        val updated = manageJobUseCase.updateJob(updatedJob)
+        if (!updated) return
         notificationStateRepo.resetState(job.jobId)
         
         if (newStatus.equals("Delivered", ignoreCase = true)) {
@@ -1080,6 +1093,7 @@ class JobViewModel @Inject constructor(
                     pickedUpAt = existing.pickedUpAt ?: now
                 )
             }
+            repository.enqueueChipUpload(job.jobId)
             val savedInfo = chipLevelRepo.saveChipLevelInfo(info)
             repository.uploadChipLevelInfo(savedInfo)
             _uiEvents.send(resolveChipLevelPrefill(job, savedInfo))

@@ -80,7 +80,7 @@ class DataExportManager @Inject constructor(
         val partsOrders = partsOrderRepo.getAllPendingStates().filter { it.jobId in allJobIds }
 
         val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
         val fileName = "JobSheetBook_backup_$timestamp.${format.extension}"
         val file = File(downloadsDir, fileName)
 
@@ -164,7 +164,7 @@ class DataExportManager @Inject constructor(
         }.sortedBy { it["name"].toString() }
 
         val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
         val fileName = "JobSheetBook_customers_$timestamp.${format.extension}"
         val file = File(downloadsDir, fileName)
 
@@ -372,11 +372,11 @@ class DataExportManager @Inject constructor(
             val previousParts = partsOrderRepo.partsData.value.values.toList()
 
             appDatabase.withTransaction<Unit> {
-                // Delete current data
+                // Delete current data while preserving permanent-deletion tombstones so
+                // previously deleted jobs cannot resurrect during the subsequent resync.
                 jobDao.deleteAllJobs()
                 jobEventDao.deleteAllEvents()
                 appDatabase.customerDao().deleteAllCustomers()
-                appDatabase.jobDeletionDao().clearAll()
                 appDatabase.syncOutboxDao().clearAll()
 
                 if (restoredJobs.isNotEmpty()) {

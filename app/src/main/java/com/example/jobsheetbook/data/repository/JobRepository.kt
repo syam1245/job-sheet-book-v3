@@ -649,6 +649,17 @@ class JobRepository @Inject constructor(
         )
     }
 
+    suspend fun enqueueChipUpload(jobId: Long, updatedAt: Long = MonotonicTimestamp.next()) {
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.chipKey(jobId),
+                entityType = SyncOutboxEntity.TYPE_CHIP,
+                entityId = jobId.toString(),
+                updatedAt = updatedAt
+            )
+        )
+    }
+
     suspend fun uploadChipLevelInfo(info: ChipLevelInfo) {
         if (info.isDeleted) return
         syncOutboxDao.upsert(
