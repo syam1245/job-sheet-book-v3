@@ -1,0 +1,83 @@
+rules_version = '2';
+
+// Deploy with: firebase deploy --only firestore:rules
+// Prerequisite: Enable "Anonymous" sign-in provider in Firebase Console -> Authentication -> Sign-in method.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Core job records — never allow legacy plaintext devicePassword writes.
+    match /jobs/{jobId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && !('devicePassword' in request.resource.data)
+        && request.resource.data.jobId is int
+        && request.resource.data.jobId > 0;
+      allow delete: if isSignedIn();
+    }
+
+    // Customers and their job event subcollections.
+    match /customers/{phone} {
+      allow read, write: if isSignedIn();
+
+      match /job_events/{eventId} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn()
+          && request.resource.data.eventId is string
+          && request.resource.data.jobId is int
+          && request.resource.data.jobId > 0;
+        allow delete: if isSignedIn();
+      }
+    }
+
+    // Required for collectionGroup("job_events") incremental sync queries.
+    match /{path=**}/job_events/{eventId} {
+      allow read: if isSignedIn();
+    }
+
+    // TechMech chip-level tracking records.
+    match /chiplevel_tracker/{jobId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // Permanent deletion tombstones.
+    match /job_deletions/{jobId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // Rate Book (component supplier & customer pricing).
+    match /component_rates/{rateId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.id is string
+        && request.resource.data.name is string;
+      allow delete: if isSignedIn();
+    }
+
+    // Attendance / leave calendar records.
+    match /work_days/{dateKey} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.dateKey is string
+        && request.resource.data.status is string;
+      allow delete: if isSignedIn();
+    }
+
+    // Atomic per-device jobId block allocator.
+    match /metadata/job_id_counter {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.nextBlockStart is int
+        && (resource == null || request.resource.data.nextBlockStart > resource.data.nextBlockStart);
+      allow delete: if false;
+    }
+
+    // Deny everything else by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

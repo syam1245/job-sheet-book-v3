@@ -81,14 +81,24 @@ fun ScannerScreen(
         }
     }
 
+    val isDisposed = remember { AtomicBoolean(false) }
+
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             try {
                 cameraProviderRef[0]?.unbindAll()
             } catch (_: Exception) {
             }
             cameraExecutor.shutdown()
-            scanner.close()
+            try {
+                cameraExecutor.awaitTermination(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+            }
+            try {
+                scanner.close()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -96,8 +106,13 @@ fun ScannerScreen(
         if (!hasCameraPermission) return@LaunchedEffect
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
+            if (isDisposed.get()) return@addListener
             try {
                 val cameraProvider = cameraProviderFuture.get()
+                if (isDisposed.get()) {
+                    cameraProvider.unbindAll()
+                    return@addListener
+                }
                 cameraProviderRef[0] = cameraProvider
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
@@ -109,24 +124,29 @@ fun ScannerScreen(
                     .also {
                         it.setAnalyzer(cameraExecutor) { imageProxy ->
                             val mediaImage = imageProxy.image
-                            if (mediaImage != null && !hasDetected.get()) {
-                                val image = InputImage.fromMediaImage(
-                                    mediaImage,
-                                    imageProxy.imageInfo.rotationDegrees
-                                )
-                                scanner.process(image)
-                                    .addOnSuccessListener { barcodes ->
-                                        for (barcode in barcodes) {
-                                            val value = barcode.rawValue ?: continue
-                                            if (value.startsWith("JOBSHEET_") && hasDetected.compareAndSet(false, true)) {
-                                                currentOnQrCodeDetected(value.removePrefix("JOBSHEET_"))
-                                                break
+                            if (mediaImage != null && !hasDetected.get() && !isDisposed.get()) {
+                                try {
+                                    val image = InputImage.fromMediaImage(
+                                        mediaImage,
+                                        imageProxy.imageInfo.rotationDegrees
+                                    )
+                                    scanner.process(image)
+                                        .addOnSuccessListener { barcodes ->
+                                            if (isDisposed.get()) return@addOnSuccessListener
+                                            for (barcode in barcodes) {
+                                                val value = barcode.rawValue ?: continue
+                                                if (value.startsWith("JOBSHEET_") && hasDetected.compareAndSet(false, true)) {
+                                                    currentOnQrCodeDetected(value.removePrefix("JOBSHEET_"))
+                                                    break
+                                                }
                                             }
                                         }
-                                    }
-                                    .addOnCompleteListener {
-                                        imageProxy.close()
-                                    }
+                                        .addOnCompleteListener {
+                                            imageProxy.close()
+                                        }
+                                } catch (_: Exception) {
+                                    imageProxy.close()
+                                }
                             } else {
                                 imageProxy.close()
                             }
@@ -142,8 +162,10 @@ fun ScannerScreen(
                     imageAnalysis
                 )
             } catch (e: Exception) {
-                e.printStackTrace()
-                android.widget.Toast.makeText(context, "Unable to start QR scanner", android.widget.Toast.LENGTH_SHORT).show()
+                if (!isDisposed.get()) {
+                    android.util.Log.e("ScannerScreen", "Unable to start QR scanner", e)
+                    android.widget.Toast.makeText(context, "Unable to start QR scanner", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }

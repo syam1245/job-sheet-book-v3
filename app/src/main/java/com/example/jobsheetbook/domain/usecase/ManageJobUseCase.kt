@@ -17,16 +17,19 @@ class ManageJobUseCase @Inject constructor(
     private val chipLevelRepo: ChipLevelRepository,
     private val syncManager: FirestoreSyncManager
 ) {
+    private fun canonicalStatus(job: Job): String =
+        if (job.status == JobStatus.UNKNOWN) job.rawStatus else job.status.value
+
     suspend fun saveJob(job: Job): Long {
         val id = jobRepository.saveJob(job)
-        managePartsOrderState(id, job.remarks, job.rawStatus)
+        managePartsOrderState(id, job.remarks, canonicalStatus(job))
         return id
     }
 
     suspend fun updateJob(job: Job): Boolean {
         val updated = jobRepository.updateJob(job)
         if (updated) {
-            managePartsOrderState(job.jobId, job.remarks, job.rawStatus)
+            managePartsOrderState(job.jobId, job.remarks, canonicalStatus(job))
         }
         return updated
     }
@@ -36,8 +39,9 @@ class ManageJobUseCase @Inject constructor(
         // Keep the phone-only parts record so restoring this job also restores its tracking.
         if (chipLevelRepo.getChipLevelInfo(jobId) != null) {
             chipLevelRepo.deleteChipLevelInfo(jobId)
+            jobRepository.enqueueChipDelete(jobId)
             try {
-                syncManager.deleteChipLevel(jobId)
+                syncManager.deleteChipLevel(jobId, enqueueOutbox = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

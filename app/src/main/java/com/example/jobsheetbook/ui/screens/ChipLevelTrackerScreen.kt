@@ -56,11 +56,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.jobsheetbook.ui.screens.chiplevel.ChipLevelViewModel
+import com.example.jobsheetbook.ui.screens.chiplevel.components.AtTechMechAmber
 import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechCard
 import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechDetailsSheet
 import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechEnquirySheet
 import com.example.jobsheetbook.ui.screens.chiplevel.components.TechMechStageSummary
 import com.example.jobsheetbook.ui.screens.chiplevel.components.rememberTechMechEnquiryLabels
+import com.example.jobsheetbook.ui.theme.DeepNavy
 import com.example.jobsheetbook.util.PdfGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -98,11 +100,18 @@ fun ChipLevelTrackerScreen(
         ) {
             // ── Top Bar matching Dashboard aesthetic ──
             item {
+                var isExportingPdf by remember { mutableStateOf(false) }
                 TrackerTopBar(
                     onBack = onBack,
                     onExportPdf = {
+                        if (isExportingPdf) return@TrackerTopBar
+                        isExportingPdf = true
                         coroutineScope.launch(Dispatchers.IO) {
-                            val file = PdfGenerator.generateChipLevelReportPdf(context, jobs)
+                            val file = try {
+                                PdfGenerator.generateChipLevelReportPdf(context, jobs)
+                            } finally {
+                                withContext(Dispatchers.Main) { isExportingPdf = false }
+                            }
                             withContext(Dispatchers.Main) {
                                 if (file == null) {
                                     android.widget.Toast.makeText(
@@ -243,6 +252,7 @@ private fun TrackerTopBar(
                 )
             }
             Column(modifier = Modifier.padding(start = 2.dp, end = 8.dp)) {
+                val isDark = colorScheme.background == DeepNavy
                 Text(
                     text = "TechMech Tracker",
                     style = MaterialTheme.typography.headlineSmall.copy(
@@ -250,7 +260,7 @@ private fun TrackerTopBar(
                         fontSize = 24.sp,
                         letterSpacing = (-0.35).sp
                     ),
-                    color = colorScheme.onSurface,
+                    color = if (isDark) AtTechMechAmber else Color(0xFFB45309),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

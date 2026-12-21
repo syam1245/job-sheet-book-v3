@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -29,9 +31,13 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.res.stringResource
 import com.example.jobsheetbook.R
+import com.example.jobsheetbook.data.local.entities.ComponentRateEntity
 import com.example.jobsheetbook.domain.catalog.CatalogItem
 import com.example.jobsheetbook.domain.catalog.CatalogVariant
 import com.example.jobsheetbook.domain.catalog.PriceType
+import com.example.jobsheetbook.domain.catalog.DuplicateMatchKind
+import com.example.jobsheetbook.domain.catalog.RateBookDuplicateDetector
+import com.example.jobsheetbook.domain.catalog.RateBookSearch
 import com.example.jobsheetbook.domain.catalog.ServiceCatalog
 import com.example.jobsheetbook.domain.models.LineItem
 import com.example.jobsheetbook.domain.models.LineItemKind
@@ -68,6 +74,7 @@ import coil.request.ImageRequest
 import com.example.jobsheetbook.ui.theme.*
 import com.example.jobsheetbook.ui.viewmodel.JobViewModel
 import com.example.jobsheetbook.ui.viewmodel.JobFormUiState
+import com.example.jobsheetbook.ui.viewmodel.RateBookViewModel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -78,9 +85,12 @@ fun EntryFormScreen(
     onSave: (Long) -> Unit,
     onBack: () -> Unit,
     onCaptureImages: () -> Unit,
-    viewModel: JobViewModel = hiltViewModel()
+    viewModel: JobViewModel = hiltViewModel(),
+    rateBookViewModel: RateBookViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.jobFormUiState.collectAsStateWithLifecycle()
+    val rateBookState by rateBookViewModel.uiState.collectAsStateWithLifecycle()
+    val savedRates = rateBookState.rates
     
     val isEditing = uiState.isEditing
     val jobIdInput = uiState.jobIdInput
@@ -610,10 +620,25 @@ fun EntryFormScreen(
                     label = "Serial Number"
                 )
                 Spacer(Modifier.height(12.dp))
+                var passwordVisible by remember { mutableStateOf(false) }
                 PremiumTextField(
                     value = devicePassword,
                     onValueChange = { viewModel.onDevicePasswordChange(it) },
-                    label = "Device Password"
+                    label = "Device Password",
+                    keyboardType = KeyboardType.Password,
+                    visualTransformation = if (passwordVisible) {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    } else {
+                        androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                            )
+                        }
+                    }
                 )
             }
 
@@ -708,6 +733,7 @@ fun EntryFormScreen(
 
                 PartsAndServicesCard(
                     lineItems = uiState.lineItems,
+                    savedRates = savedRates,
                     serviceCharge = uiState.serviceCharge,
                     itemTotal = uiState.itemTotal,
                     onAddClick = { showAddBottomSheet = true },
@@ -739,6 +765,46 @@ fun EntryFormScreen(
                     ),
                     colors = premiumTextFieldColors()
                 )
+
+                val remarksRateMatches = remember(savedRates, remarks, make, model, itemType) {
+                    RateBookSearch.matchFromRemarks(
+                        rates = savedRates,
+                        remarks = remarks,
+                        make = make,
+                        model = model,
+                        itemType = itemType
+                    ).take(6)
+                }
+                if (remarksRateMatches.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Matching Rate Book items",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(remarksRateMatches, key = { "remarks_rate_${it.id}" }) { rate ->
+                            SuggestionChip(
+                                onClick = {
+                                    viewModel.addLineItem(RateBookSearch.toLineItem(rate))
+                                    if (rate.customerPrice == null) {
+                                        focusLineItemIndex = uiState.lineItems.size
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = "${RateBookSearch.formatTitle(rate)} · ₹${rate.accountsCost}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
 
                 Spacer(Modifier.height(12.dp))
 
@@ -868,7 +934,16 @@ fun EntryFormScreen(
         if (showAddBottomSheet) {
             ServiceCatalogBottomSheet(
                 itemType = itemType,
+                savedRates = savedRates,
                 onDismiss = { showAddBottomSheet = false },
+                onSelectRate = { rate ->
+                    val lineItem = RateBookSearch.toLineItem(rate)
+                    viewModel.addLineItem(lineItem)
+                    if (rate.customerPrice == null) {
+                        focusLineItemIndex = uiState.lineItems.size
+                    }
+                    showAddBottomSheet = false
+                },
                 onSelectItem = { item ->
                     if (item.variants.isNotEmpty()) {
                         variantPickerItem = item
@@ -919,15 +994,41 @@ fun EntryFormScreen(
 
         if (showCustomItemDialog) {
             CustomItemDialog(
+                savedRates = savedRates,
                 onDismiss = { showCustomItemDialog = false },
-                onAdd = { name, kind, price ->
+                onSelectSavedRate = { rate ->
+                    viewModel.addLineItem(RateBookSearch.toLineItem(rate))
+                    if (rate.customerPrice == null) {
+                        focusLineItemIndex = uiState.lineItems.size
+                    }
+                    showCustomItemDialog = false
+                    showAddBottomSheet = false
+                },
+                onAdd = { name, kind, price, saveToRates, accountsCost, brand, spec ->
+                    val newRateId = if (saveToRates && accountsCost != null) {
+                        UUID.randomUUID().toString().also { generatedId ->
+                            rateBookViewModel.saveRate(
+                                id = generatedId,
+                                name = name,
+                                brand = brand,
+                                specOrVariant = spec,
+                                category = "",
+                                accountsCost = accountsCost,
+                                customerPrice = price.takeIf { it > 0 }
+                            )
+                        }
+                    } else null
+
                     val lineItem = LineItem(
-                        catalogId = null,
-                        name = name,
-                        variant = null,
+                        catalogId = newRateId?.let { "${RateBookSearch.RATE_CATALOG_PREFIX}$it" },
+                        name = if (brand.isNotBlank() && !name.contains(brand, ignoreCase = true)) {
+                            "${brand.trim()} $name"
+                        } else name,
+                        variant = spec.trim().takeIf { it.isNotBlank() },
                         kind = kind,
                         quantity = 1,
-                        unitPrice = price
+                        unitPrice = price,
+                        accountsCostSnapshot = if (saveToRates) accountsCost else null
                     )
                     viewModel.addLineItem(lineItem)
                     if (price == 0) {
@@ -989,6 +1090,8 @@ private fun PremiumTextField(
     color: Color = MaterialTheme.colorScheme.primary,
     isError: Boolean = false,
     supportingText: @Composable (() -> Unit)? = null,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+    trailingIcon: @Composable (() -> Unit)? = null,
     onFocusChanged: ((androidx.compose.ui.focus.FocusState) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -1011,6 +1114,8 @@ private fun PremiumTextField(
         singleLine = true,
         isError = isError,
         supportingText = supportingText,
+        visualTransformation = visualTransformation,
+        trailingIcon = trailingIcon,
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
             imeAction = imeAction
@@ -1037,6 +1142,7 @@ private fun PremiumAccessoryCheckbox(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
+            .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1065,6 +1171,7 @@ private fun PremiumAccessoryCheckbox(
 @Composable
 private fun PartsAndServicesCard(
     lineItems: List<LineItem>,
+    savedRates: List<ComponentRateEntity>,
     serviceCharge: Int,
     itemTotal: Int,
     onAddClick: () -> Unit,
@@ -1074,6 +1181,7 @@ private fun PartsAndServicesCard(
     focusLineItemIndex: Int?,
     onFocusConsumed: () -> Unit
 ) {
+    val savedRatesById = remember(savedRates) { savedRates.associateBy { it.id } }
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
@@ -1133,7 +1241,27 @@ private fun PartsAndServicesCard(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            if (item.catalogId == null) {
+                            val snapshotCost = item.accountsCostSnapshot
+                            val linkedRate = RateBookSearch.extractRateId(item.catalogId)?.let { savedRatesById[it] }
+                            if (snapshotCost != null) {
+                                Text(
+                                    stringResource(R.string.label_ref_accounts_cost, snapshotCost),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            } else if (linkedRate != null) {
+                                Text(
+                                    "Current rate: ₹${linkedRate.accountsCost}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            } else if (RateBookSearch.isRateBookLineItem(item.catalogId)) {
+                                Text(
+                                    stringResource(R.string.nav_rates),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            } else if (item.catalogId == null) {
                                 Text(
                                     stringResource(R.string.action_custom_item),
                                     style = MaterialTheme.typography.labelSmall,
@@ -1145,7 +1273,9 @@ private fun PartsAndServicesCard(
                         val catalogItem = remember(item.catalogId) {
                             ServiceCatalog.getAllCatalogItems().firstOrNull { it.id == item.catalogId }
                         }
-                        val allowQty = item.catalogId == null || (catalogItem?.allowQuantity == true)
+                        val allowQty = item.catalogId == null ||
+                            RateBookSearch.isRateBookLineItem(item.catalogId) ||
+                            (catalogItem?.allowQuantity == true)
                         if (allowQty) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
@@ -1312,11 +1442,16 @@ private fun PartsAndServicesCard(
 @Composable
 private fun ServiceCatalogBottomSheet(
     itemType: String,
+    savedRates: List<ComponentRateEntity>,
     onDismiss: () -> Unit,
+    onSelectRate: (ComponentRateEntity) -> Unit,
     onSelectItem: (CatalogItem) -> Unit,
     onCustomItemClick: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    val matchingRates = remember(savedRates, searchQuery) {
+        RateBookSearch.filterRates(savedRates, searchQuery)
+    }
     val catalog = remember(itemType) { ServiceCatalog.getCatalogFor(itemType) }
     val filteredCategories = remember(catalog, searchQuery) {
         val filtered = if (searchQuery.isBlank()) {
@@ -1373,6 +1508,78 @@ private fun ServiceCatalogBottomSheet(
                     .weight(1f, fill = false)
                     .fillMaxWidth()
             ) {
+                if (matchingRates.isEmpty() && filteredCategories.isEmpty()) {
+                    item(key = "empty_catalog_hint") {
+                        Text(
+                            text = if (searchQuery.isBlank()) {
+                                "No saved rates yet for this search. Use Custom item below to add one."
+                            } else {
+                                "No matching items found. Use Custom item below to add it."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp)
+                        )
+                    }
+                }
+                if (matchingRates.isNotEmpty()) {
+                    item(key = "header_saved_rates") {
+                        Text(
+                            text = stringResource(R.string.section_saved_rates),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                        )
+                    }
+                    items(matchingRates, key = { "rate_${it.id}" }) { rate ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSelectRate(rate) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = RateBookSearch.formatTitle(rate),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                val sub = buildString {
+                                    append(stringResource(R.string.label_ref_accounts_cost, rate.accountsCost))
+                                    if (rate.category.isNotBlank()) {
+                                        append(" · ${rate.category}")
+                                    }
+                                }
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            val priceText = rate.customerPrice?.let { "₹$it" }
+                                ?: stringResource(R.string.label_price_ask)
+                            Text(
+                                text = priceText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                if (filteredCategories.isNotEmpty() && matchingRates.isNotEmpty()) {
+                    item(key = "header_standard_catalog") {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(top = 8.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                    }
+                }
+
                 filteredCategories.forEach { (category, items) ->
                     item(key = "header_$category") {
                         Text(
@@ -1476,19 +1683,54 @@ private fun VariantPickerDialog(
 
 @Composable
 private fun CustomItemDialog(
+    savedRates: List<ComponentRateEntity>,
     onDismiss: () -> Unit,
-    onAdd: (name: String, kind: LineItemKind, price: Int) -> Unit
+    onSelectSavedRate: (ComponentRateEntity) -> Unit,
+    onAdd: (
+        name: String,
+        kind: LineItemKind,
+        price: Int,
+        saveToRates: Boolean,
+        accountsCost: Int?,
+        brand: String,
+        spec: String
+    ) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var selectedKind by remember { mutableStateOf(LineItemKind.SPARE) }
     var priceText by remember { mutableStateOf("") }
+    var saveToRateBook by remember { mutableStateOf(false) }
+    var accountsCostText by remember { mutableStateOf("") }
+    var brand by remember { mutableStateOf("") }
+    var spec by remember { mutableStateOf("") }
+
+    val autofillMatches = remember(savedRates, name) {
+        if (name.trim().length < 2) emptyList()
+        else RateBookSearch.filterRates(savedRates, name).take(3)
+    }
+
+    val duplicateMatch = remember(savedRates, name, brand, spec, saveToRateBook) {
+        if (!saveToRateBook) null
+        else RateBookDuplicateDetector.findDuplicate(
+            existingRates = savedRates,
+            name = name,
+            brand = brand,
+            specOrVariant = spec
+        )
+    }
+    val isBlockedDuplicate = saveToRateBook && duplicateMatch?.kind == DuplicateMatchKind.EXACT_DUPLICATE
+
+    val parsedAccountsCost = accountsCostText.toIntOrNull()
+    val canAdd = name.isNotBlank() && (!saveToRateBook || (parsedAccountsCost != null && !isBlockedDuplicate))
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.title_custom_item)) },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
@@ -1500,6 +1742,43 @@ private fun CustomItemDialog(
                     colors = premiumTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (autofillMatches.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Use saved Rate Book item:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        autofillMatches.forEach { match ->
+                            Surface(
+                                onClick = { onSelectSavedRate(match) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = RateBookSearch.formatTitle(match),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Accts: ₹${match.accountsCost}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Text(stringResource(R.string.label_kind), style = MaterialTheme.typography.labelMedium)
                 Row(
@@ -1530,17 +1809,130 @@ private fun CustomItemDialog(
                     colors = premiumTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { saveToRateBook = !saveToRateBook }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = saveToRateBook,
+                        onCheckedChange = { saveToRateBook = it }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.label_save_to_rates),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = stringResource(R.string.subtitle_save_to_rates),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (saveToRateBook) {
+                    OutlinedTextField(
+                        value = accountsCostText,
+                        onValueChange = { accountsCostText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("${stringResource(R.string.label_accounts_cost)} *") },
+                        prefix = { Text("₹") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = premiumTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = brand,
+                            onValueChange = { brand = it },
+                            label = { Text("Brand") },
+                            placeholder = { Text("Dell / HP") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = premiumTextFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = spec,
+                            onValueChange = { spec = it },
+                            label = { Text("Type / Spec") },
+                            placeholder = { Text("65W C-type") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = premiumTextFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (duplicateMatch != null) {
+                        val isExact = duplicateMatch.kind == DuplicateMatchKind.EXACT_DUPLICATE
+                        val bannerColor = if (isExact) {
+                            com.example.jobsheetbook.ui.theme.RubyRed
+                        } else {
+                            com.example.jobsheetbook.ui.theme.StatusDiagnosing
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = bannerColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isExact) "Already in Rate Book (saving blocked)" else "Possible duplicate in Rate Book",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = bannerColor
+                                )
+                                Text(
+                                    text = "${duplicateMatch.reason} (Accts: ₹${duplicateMatch.existing.accountsCost})",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                TextButton(
+                                    onClick = { onSelectSavedRate(duplicateMatch.existing) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(26.dp)
+                                ) {
+                                    Text(
+                                        "Use Existing Item",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = bannerColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (name.isNotBlank()) {
+                    if (canAdd) {
                         val parsed = priceText.toIntOrNull() ?: 0
-                        onAdd(name.trim(), selectedKind, parsed)
+                        onAdd(
+                            name.trim(),
+                            selectedKind,
+                            parsed,
+                            saveToRateBook,
+                            parsedAccountsCost,
+                            brand,
+                            spec
+                        )
                     }
                 },
-                enabled = name.isNotBlank()
+                enabled = canAdd
             ) {
                 Text(stringResource(R.string.action_add_item))
             }

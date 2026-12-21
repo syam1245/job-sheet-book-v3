@@ -16,9 +16,9 @@ class NotificationSnoozeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val jobId = intent.getLongExtra("job_id", -1L)
-        val weeks = intent.getIntExtra("snooze_weeks", 1)
+        val weeks = intent.getIntExtra("snooze_weeks", 1).coerceIn(1, 52)
         val notificationId = intent.getIntExtra("notification_id", -1)
-        if (jobId == -1L) return
+        if (jobId <= 0L) return
 
         // Save snooze state using repository
         notificationStateRepo.snooze(jobId, weeks)

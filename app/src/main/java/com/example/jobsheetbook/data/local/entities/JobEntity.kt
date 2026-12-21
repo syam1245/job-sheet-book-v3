@@ -116,14 +116,15 @@ data class JobEntity(
             "isArchived" to isArchived,
             "finalCostManualOverride" to finalCostManualOverride,
             "lineItems" to lineItems.map { item ->
-                mapOf(
-                    "catalogId" to item.catalogId,
-                    "name" to item.name,
-                    "variant" to item.variant,
-                    "kind" to item.kind.name,
-                    "quantity" to item.quantity,
-                    "unitPrice" to item.unitPrice
-                )
+                buildMap {
+                    put("catalogId", item.catalogId)
+                    put("name", item.name)
+                    put("variant", item.variant)
+                    put("kind", item.kind.name)
+                    put("quantity", item.quantity)
+                    put("unitPrice", item.unitPrice)
+                    item.accountsCostSnapshot?.let { put("accountsCostSnapshot", it) }
+                }
             }
         )
     }
@@ -143,14 +144,27 @@ data class JobEntity(
                 devicePassword = "",
                 remarks = (map["remarks"] as? String) ?: "",
                 status = (map["status"] as? String) ?: "Received",
-                imagePaths = (map["imagePaths"] as? List<String>) ?: emptyList(),
-                accessories = (map["accessories"] as? Map<String, Boolean>) ?: emptyMap(),
+                imagePaths = (map["imagePaths"] as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?: emptyList(),
+                accessories = (map["accessories"] as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) ->
+                        val key = k as? String
+                        val value = v as? Boolean
+                        if (key != null && value != null) key to value else null
+                    }
+                    ?.toMap()
+                    ?: emptyMap(),
                 priority = (map["priority"] as? String) ?: "P2 Standard",
-                jobTypes = (map["jobTypes"] as? List<String>) ?: emptyList(),
+                jobTypes = (map["jobTypes"] as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?: emptyList(),
                 dueDate = (map["dueDate"] as? Number)?.toLong(),
                 pendingReason = (map["pendingReason"] as? String) ?: "",
                 finalCost = (map["finalCost"] as? Number)?.toInt() ?: 0,
-                lastModified = (map["lastModified"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                // Default missing lastModified to 0L so incomplete remote records never win LWW conflict resolution.
+                lastModified = (map["lastModified"] as? Number)?.toLong() ?: 0L,
                 isDeleted = (map["isDeleted"] as? Boolean) ?: false,
                 displayJobId = map["displayJobId"] as? String,
                 isArchived = (map["isArchived"] as? Boolean) ?: false,
@@ -176,6 +190,7 @@ data class JobEntity(
                     }
                     val quantity = (itemMap["quantity"] as? Number)?.toInt()?.coerceIn(1, 99) ?: 1
                     val unitPrice = (itemMap["unitPrice"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+                    val accountsCostSnapshot = (itemMap["accountsCostSnapshot"] as? Number)?.toInt()?.coerceAtLeast(0)
                     result.add(
                         LineItem(
                             catalogId = catalogId,
@@ -183,7 +198,8 @@ data class JobEntity(
                             variant = variant,
                             kind = kind,
                             quantity = quantity,
-                            unitPrice = unitPrice
+                            unitPrice = unitPrice,
+                            accountsCostSnapshot = accountsCostSnapshot
                         )
                     )
                 } catch (_: Exception) {

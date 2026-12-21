@@ -32,5 +32,5 @@ data class Job(
     val finalCostManualOverride: Boolean = false
 ) {
     val displayId: String
-        get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format("D-%05d", jobId)
+        get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format(java.util.Locale.US, "D-%05d", jobId)
 }

@@ -86,3 +86,4 @@ val ErrorRed = Color(0xFFDC2626)               // SettingsScreen.kt (danger/erro
 val ErrorRedContainer = Color(0xFF7F1D1D)      // Theme.kt (dark mode errorContainer)
 val ErrorRedContainerLight = Color(0xFFFEE2E2) // Theme.kt (light mode errorContainer)
 val VibrantRed = Color(0xFFFF5252)             // Theme.kt (dark mode error)
+val RubyRed = Color(0xFFE0115F)                // Delete icons (JobPreviewScreen, RateBookScreen, TrashBinScreen, SettingsScreen)

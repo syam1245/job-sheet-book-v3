@@ -47,9 +47,16 @@ object PdfGenerator {
         y += 20f
 
         // ── Summary Cards Data ──
-        val atTechMech = jobs.filter { it.job.status == JobStatus.CHIP_LEVEL || it.job.status == JobStatus.SENT_OUT }
-        val delivered = jobs.filter { it.job.status == JobStatus.DELIVERED || it.job.status == JobStatus.RETURN }
-        val stillWithShop = jobs.filter { it !in atTechMech && it !in delivered }
+        val atTechMech = mutableListOf<com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem>()
+        val delivered = mutableListOf<com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem>()
+        val stillWithShop = mutableListOf<com.example.jobsheetbook.ui.viewmodel.ChipLevelJobItem>()
+        for (item in jobs) {
+            when (item.job.status) {
+                JobStatus.CHIP_LEVEL, JobStatus.SENT_OUT -> atTechMech.add(item)
+                JobStatus.DELIVERED, JobStatus.RETURN -> delivered.add(item)
+                else -> stillWithShop.add(item)
+            }
+        }
 
         val atTechMechSum = atTechMech.sumOf { it.info.tmCost }
         val deliveredSum = delivered.sumOf { it.info.tmCost }
@@ -186,20 +193,27 @@ object PdfGenerator {
         paint.color = Color.WHITE
         paint.textSize = 11f
         paint.isFakeBoldText = true
-        canvas.drawText("Total Pending Payment to TechMech", 55f, y + 20f, paint)
+        canvas.drawText("Total TechMech Cost (All Listed)", 55f, y + 20f, paint)
         canvas.drawText("₹$grandTotal", 470f, y + 20f, paint)
 
         pdfDocument.finishPage(page)
 
-        val outputDir = context.getExternalFilesDir(null) ?: context.filesDir
+        val outputDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "exports").apply { mkdirs() }
         val file = File(outputDir, "TechMech_CrossCheck_Report.pdf")
 
-        FileOutputStream(file).use { out ->
-            pdfDocument.writeTo(out)
+        try {
+            FileOutputStream(file).use { out ->
+                pdfDocument.writeTo(out)
+            }
+        } catch (e: Exception) {
+            file.delete()
+            throw e
         }
         file
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.e("PdfGenerator", "Failed to generate TechMech report PDF", e)
             null
         } finally {
             pdfDocument.close()

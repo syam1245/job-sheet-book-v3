@@ -18,7 +18,8 @@ data class LineItem(
     @SerializedName("variant") val variant: String? = null,
     @SerializedName("kind") val kind: LineItemKind,
     @SerializedName("quantity") val quantity: Int = 1,
-    @SerializedName("unitPrice") val unitPrice: Int = 0
+    @SerializedName("unitPrice") val unitPrice: Int = 0,
+    @SerializedName("accountsCostSnapshot") val accountsCostSnapshot: Int? = null
 ) {
     val lineTotal: Int get() = quantity * unitPrice
 }

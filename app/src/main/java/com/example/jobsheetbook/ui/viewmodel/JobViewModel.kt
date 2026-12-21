@@ -175,9 +175,21 @@ class JobViewModel @Inject constructor(
     private val _searchQuery = MutableStateFlow("")
     private val _selectedStatusFilter = MutableStateFlow<String?>(null)
     private val _refreshTrigger = MutableStateFlow(0)
-    private val _jobsLimit = MutableStateFlow(20)
+    private val _jobsLimit = MutableStateFlow(appPreferences.getDashboardScrollState().jobsLimit)
 
     val jobsLimit: StateFlow<Int> = _jobsLimit.asStateFlow()
+
+    fun getSavedDashboardScrollState() = appPreferences.getDashboardScrollState()
+
+    fun saveDashboardScrollState(index: Int, offset: Int) {
+        if (_searchQuery.value.isBlank()) {
+            appPreferences.setDashboardScrollState(index, offset, _jobsLimit.value)
+        }
+    }
+
+    fun clearDashboardScrollState() {
+        appPreferences.clearDashboardScrollState()
+    }
 
     init {
         viewModelScope.launch {
@@ -279,14 +291,22 @@ class JobViewModel @Inject constructor(
     }
 
     fun onSearchQueryChange(query: String) {
+        val changed = _searchQuery.value != query
         _searchQuery.value = query
-        _jobsLimit.value = 20
+        if (changed) {
+            _jobsLimit.value = 20
+            appPreferences.clearDashboardScrollState()
+        }
         _dashboardUiState.update { it.copy(searchQuery = query) }
     }
 
     fun onStatusFilterChange(status: String?) {
+        val changed = _selectedStatusFilter.value != status
         _selectedStatusFilter.value = status
-        _jobsLimit.value = 20
+        if (changed) {
+            _jobsLimit.value = 20
+            appPreferences.clearDashboardScrollState()
+        }
         _dashboardUiState.update { it.copy(selectedStatusFilter = status) }
     }
 
@@ -349,7 +369,7 @@ class JobViewModel @Inject constructor(
             set(java.util.Calendar.MILLISECOND, 0)
         }
         
-        val daysUntilDue = (calDue.timeInMillis - calToday.timeInMillis) / (24 * 60 * 60 * 1000L)
+        val daysUntilDue = kotlin.math.round((calDue.timeInMillis - calToday.timeInMillis).toDouble() / (24 * 60 * 60 * 1000L)).toLong()
         
         return when {
             daysUntilDue < 0 -> DueDateStatus.OVERDUE
@@ -486,21 +506,32 @@ class JobViewModel @Inject constructor(
                     val currentState = _jobFormUiState.value
                     if (!currentState.isEditing && idStr.isNotBlank()) {
                         val id = parseDbJobId(idStr)
-                        if (id != null) {
+                        val errorMsg = if (id != null) {
                             when {
                                 repository.isPermanentlyDeleted(id) ->
-                                    _jobFormUiState.update { it.copy(jobIdError = "This Job ID was permanently deleted and cannot be reused") }
+                                    "This Job ID was permanently deleted and cannot be reused"
                                 repository.getJobByIdIncludingDeleted(id) != null ->
-                                    _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists") }
-                                else ->
-                                    _jobFormUiState.update { it.copy(jobIdError = null) }
+                                    "Job ID already exists"
+                                else -> null
                             }
-                        } else {
-                            _jobFormUiState.update { it.copy(jobIdError = null) }
+                        } else if (repository.isDisplayJobIdTaken(idStr.trim())) {
+                            "Job number already exists"
+                        } else null
+                        // Guard against stale async lookup overwriting newer input or edit mode.
+                        _jobFormUiState.update { latest ->
+                            if (!latest.isEditing && latest.jobIdInput == idStr) {
+                                latest.copy(jobIdError = errorMsg)
+                            } else {
+                                latest
+                            }
                         }
                     } else {
-                        _jobFormUiState.update { it.copy(jobIdError = null) }
+                        _jobFormUiState.update { latest ->
+                            if (latest.jobIdInput == idStr) latest.copy(jobIdError = null) else latest
+                        }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     android.util.Log.e("JobViewModel", "Error checking duplicate jobId", e)
                 }
@@ -748,13 +779,16 @@ class JobViewModel @Inject constructor(
         _jobFormUiState.update { it.copy(accessories = accessories) }
     }
 
+    private var loadJobForEditingJob: kotlinx.coroutines.Job? = null
+
     fun loadJobForEditing(jobId: Long) {
         nextIdPreviewJob?.cancel()
-        launchSafe {
+        loadJobForEditingJob?.cancel()
+        loadJobForEditingJob = viewModelScope.launch(dispatcher + coroutineExceptionHandler) {
             val job = repository.getJobById(jobId)
             if (job == null) {
                 resetForm(fetchNextId = false)
-                return@launchSafe
+                return@launch
             }
             run {
                 val currentMakes = com.example.jobsheetbook.data.local.makesForItemType(job.itemType)
@@ -1024,7 +1058,7 @@ class JobViewModel @Inject constructor(
         if (newStatus.equals("Delivered", ignoreCase = true)) {
             // Payment notifications were removed
         }
-        if (newStatus.equals("Chip-Level", ignoreCase = true)) {
+        if (statusEnum == JobStatus.CHIP_LEVEL) {
             val existing = chipLevelRepo.getChipLevelInfo(job.jobId)
             val now = System.currentTimeMillis()
             val info = if (existing == null) {
@@ -1041,12 +1075,12 @@ class JobViewModel @Inject constructor(
             } else {
                 existing.copy(
                     pickedUp = true,
-                    pickedUpAt = now
+                    pickedUpAt = existing.pickedUpAt ?: now
                 )
             }
-            chipLevelRepo.saveChipLevelInfo(info)
-            repository.uploadChipLevelInfo(info)
-            _uiEvents.send(resolveChipLevelPrefill(job, info))
+            val savedInfo = chipLevelRepo.saveChipLevelInfo(info)
+            repository.uploadChipLevelInfo(savedInfo)
+            _uiEvents.send(resolveChipLevelPrefill(job, savedInfo))
         }
 
         _refreshTrigger.update { it + 1 }
@@ -1111,24 +1145,26 @@ class JobViewModel @Inject constructor(
         val input = uiState.jobIdInput.trim()
         _jobFormUiState.update { it.copy(isSaving = true) }
 
-        viewModelScope.launch {
+        viewModelScope.launch(coroutineExceptionHandler) {
             try {
             // The visible job number may be a custom display ID (for example INV-123).
             // Only the built-in D-<digits> format or a bare number represents a database ID.
             val parsedId = parseDbJobId(input)
-            
-            var finalJobId: Long = 0L
-            
-            if (uiState.isEditing) {
+
+            val editingId = uiState.editingJobId
+            val finalJobId: Long = if (uiState.isEditing) {
                 // A job's primary key is stable after creation. Editing its displayed number
                 // must not delete/recreate the job and detach its events or tracker data.
-                finalJobId = uiState.editingJobId!!
+                editingId ?: run {
+                    _jobFormUiState.update { it.copy(jobIdError = "Unable to determine job ID for edit.") }
+                    return@launch
+                }
             } else {
-                finalJobId = parsedId ?: repository.getNextJobId()
+                parsedId ?: repository.getNextJobId()
             }
 
             val existingTarget = repository.getJobByIdIncludingDeleted(finalJobId)
-            val isEditingSameId = uiState.isEditing && finalJobId == uiState.editingJobId
+            val isEditingSameId = uiState.isEditing && finalJobId == editingId
             if (repository.isPermanentlyDeleted(finalJobId)) {
                 _jobFormUiState.update { it.copy(jobIdError = "This Job ID was permanently deleted and cannot be reused") }
                 return@launch
@@ -1137,28 +1173,22 @@ class JobViewModel @Inject constructor(
                 _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists") }
                 return@launch
             }
+            if (uiState.isEditing && (existingTarget == null || existingTarget.isDeleted)) {
+                _jobFormUiState.update { it.copy(jobIdError = "This job was deleted and cannot be updated.") }
+                return@launch
+            }
+            if (parsedId == null && repository.isDisplayJobIdTaken(input, excludeJobId = if (uiState.isEditing) editingId else null)) {
+                _jobFormUiState.update { it.copy(jobIdError = "Job number already exists") }
+                return@launch
+            }
             _jobFormUiState.update { it.copy(jobIdError = null) }
-            
+
             val normalizedPhone = when (val res = PhoneNormalizer.normalize(uiState.customerPhone)) {
                 is PhoneNormalizer.Result.Valid -> res.stored
                 else -> ""
             }
 
-            if (normalizedPhone.isNotBlank()) {
-                val customer = CustomerEntity(
-                    phoneNumber = normalizedPhone,
-                    name = uiState.customerName.trim()
-                )
-                repository.saveCustomer(customer)
-            }
-
-            val existingJob = if (uiState.isEditing) {
-                val target = repository.getJobByIdIncludingDeleted(uiState.editingJobId!!)
-                if (target == null || target.isDeleted || repository.isPermanentlyDeleted(finalJobId)) {
-                    return@launch
-                }
-                target
-            } else null
+            val existingJob = if (uiState.isEditing) existingTarget else null
             
             val isQuickSave = uiState.isQuickMode && !uiState.isEditing
             val rawStatusVal = when {
@@ -1281,9 +1311,21 @@ class JobViewModel @Inject constructor(
                 _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists. Please choose another ID.") }
                 return@launch
             }
+            if (!uiState.isEditing && resolvedDisplayJobId != null) {
+                repository.recordDisplayJobIdUsed(resolvedDisplayJobId)
+            }
+            if (normalizedPhone.isNotBlank()) {
+                repository.saveCustomer(
+                    CustomerEntity(
+                        phoneNumber = normalizedPhone,
+                        name = uiState.customerName.trim()
+                    )
+                )
+            }
             _refreshTrigger.update { it + 1 }
-            onComplete(savedJobId)
             resetForm(fetchNextId = false)
+            _jobFormUiState.update { it.copy(isSaving = false) }
+            onComplete(savedJobId)
             } finally {
                 _jobFormUiState.update { it.copy(isSaving = false) }
             }
@@ -1296,14 +1338,15 @@ class JobViewModel @Inject constructor(
         // Clear editing/terminal/tracker flags immediately. Waiting for the next ID query
         // left a previous delivered job's final-cost field read-only on a newly opened form.
         nextIdPreviewJob?.cancel()
+        loadJobForEditingJob?.cancel()
         _jobFormUiState.value = JobFormUiState(originalPhoneWasBlank = false)
         if (!fetchNextId) return
         nextIdPreviewJob = viewModelScope.launch(dispatcher + coroutineExceptionHandler) {
             try {
-                val nextId = repository.peekNextJobId()
+                val nextDisplayId = repository.peekNextDisplayJobId()
                 _jobFormUiState.update { state ->
                     if (state.jobIdInput.isBlank() && !state.isEditing) {
-                        state.copy(jobIdInput = String.format("D-%05d", nextId))
+                        state.copy(jobIdInput = nextDisplayId)
                     } else {
                         state
                     }

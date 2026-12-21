@@ -152,7 +152,7 @@ fun JobPreviewScreen(
                 ),
                 actions = {
                     val editColor = LocalSemanticTypography.current.brand
-                    val deleteColor = com.example.jobsheetbook.ui.screens.chiplevel.components.OverdueRed
+                    val deleteColor = com.example.jobsheetbook.ui.theme.RubyRed
                     val shareColor = LocalSemanticTypography.current.phone
 
                     IconButton(onClick = { onEditClick(jobId) }) {
@@ -270,7 +270,7 @@ fun JobPreviewScreen(
                     var tmJobId by remember { mutableStateOf("") }
                     var workDone by remember { mutableStateOf("") }
                     var tmCostStr by remember { mutableStateOf("") }
-                    var finalCostStr by remember(currentJob.finalCost, uiState.chipLevelInfo?.finalCost, currentJob.finalCostManualOverride) {
+                    var finalCostStr by remember(showChipLevelDialog, currentJob.jobId) {
                         val cost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(
                             currentJob.finalCost,
                             uiState.chipLevelInfo?.finalCost,
@@ -280,11 +280,7 @@ fun JobPreviewScreen(
                     }
 
                     val calculatedProfit = remember(tmCostStr, finalCostStr, currentJob.finalCost, currentJob.finalCostManualOverride) {
-                        val final = if (currentJob.finalCostManualOverride) {
-                            currentJob.finalCost
-                        } else {
-                            finalCostStr.toIntOrNull() ?: 0
-                        }
+                        val final = finalCostStr.toIntOrNull() ?: if (currentJob.finalCostManualOverride) currentJob.finalCost else 0
                         val tm = tmCostStr.toIntOrNull() ?: 0
                         if (final > 0 || currentJob.finalCostManualOverride) final - tm else 0
                     }
@@ -363,16 +359,22 @@ fun JobPreviewScreen(
                                     )
                                     OutlinedTextField(
                                         value = tmCostStr,
-                                        onValueChange = { tmCostStr = it.filter { char -> char.isDigit() } },
+                                        onValueChange = { tmCostStr = it.filter { char -> char.isDigit() }.take(9) },
                                         label = { Text("TechMech Cost (₹)") },
+                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                        ),
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(12.dp)
                                     )
                                     OutlinedTextField(
                                         value = finalCostStr,
-                                        onValueChange = { finalCostStr = it.filter { char -> char.isDigit() } },
+                                        onValueChange = { finalCostStr = it.filter { char -> char.isDigit() }.take(9) },
                                         label = { Text("Final Cost to Customer (₹)") },
+                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                        ),
                                         supportingText = if (currentJob.finalCostManualOverride) {
                                             { Text(stringResource(R.string.techmech_manual_override_active, currentJob.finalCost)) }
                                         } else null,

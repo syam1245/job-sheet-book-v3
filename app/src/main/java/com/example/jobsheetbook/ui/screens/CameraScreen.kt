@@ -76,12 +76,31 @@ fun CameraScreen(
         }
     }
 
+    val cameraProviderRef = remember { arrayOfNulls<androidx.camera.lifecycle.ProcessCameraProvider>(1) }
+    val isDisposed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            isDisposed.set(true)
+            try {
+                cameraProviderRef[0]?.unbindAll()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     LaunchedEffect(hasCameraPermission) {
         if (!hasCameraPermission) return@LaunchedEffect
         val cameraProviderFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
+            if (isDisposed.get()) return@addListener
             try {
                 val cameraProvider = cameraProviderFuture.get()
+                if (isDisposed.get()) {
+                    cameraProvider.unbindAll()
+                    return@addListener
+                }
+                cameraProviderRef[0] = cameraProvider
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }
@@ -93,8 +112,10 @@ fun CameraScreen(
                     imageCapture
                 )
             } catch (e: Exception) {
-                e.printStackTrace()
-                android.widget.Toast.makeText(context, "Unable to start camera", android.widget.Toast.LENGTH_SHORT).show()
+                if (!isDisposed.get()) {
+                    android.util.Log.e("CameraScreen", "Unable to start camera", e)
+                    android.widget.Toast.makeText(context, "Unable to start camera", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }

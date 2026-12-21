@@ -45,6 +45,24 @@ interface JobDao {
     @Query("SELECT * FROM jobs WHERE jobId = :jobId")
     suspend fun getJobByIdIncludingDeleted(jobId: Long): JobEntity?
 
+    @Query("""
+        SELECT displayJobId FROM jobs
+        WHERE displayJobId IS NOT NULL
+          AND UPPER(displayJobId) LIKE '%' || :yearSuffix || '-%'
+    """)
+    suspend fun getDisplayJobIdsByYearSuffix(yearSuffix: String): List<String>
+
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM jobs
+            WHERE isDeleted = 0
+              AND displayJobId IS NOT NULL
+              AND UPPER(displayJobId) = UPPER(:displayJobId)
+              AND (:excludeJobId IS NULL OR jobId != :excludeJobId)
+        )
+    """)
+    suspend fun existsByDisplayJobId(displayJobId: String, excludeJobId: Long? = null): Boolean
+
     @Query("DELETE FROM jobs")
     suspend fun deleteAllJobs()
 
@@ -141,6 +159,9 @@ interface JobDao {
         AND isDeleted = 0
     """)
     fun getStatusCount(status: String): Flow<Int>
+
+    @Query("SELECT createdAt FROM jobs WHERE isDeleted = 0")
+    fun getAllActiveJobCreationTimestamps(): Flow<List<Long>>
 
     @Query("SELECT COUNT(*) FROM jobs WHERE isDeleted = 0")
     fun getTotalJobsCount(): Flow<Int>
@@ -272,6 +293,15 @@ interface JobDao {
     """)
     suspend fun getMaxUsedJobId(): Long?
 
+    @Query("""
+        SELECT MAX(jobId) FROM (
+            SELECT jobId FROM jobs WHERE jobId BETWEEN :blockStart AND :blockEnd
+            UNION ALL
+            SELECT jobId FROM job_deletions WHERE jobId BETWEEN :blockStart AND :blockEnd
+        )
+    """)
+    suspend fun getMaxUsedJobIdInRange(blockStart: Long, blockEnd: Long): Long?
+
     suspend fun peekNextJobId(): Long {
         val maxUsedId = getMaxUsedJobId() ?: 0L
         val storedNextId = getStoredNextJobId() ?: JobIdSequenceEntity.FIRST_JOB_ID
@@ -282,9 +312,27 @@ interface JobDao {
         )
     }
 
+    suspend fun peekNextJobIdInBlock(blockStart: Long, blockEnd: Long): Long? {
+        val maxUsedInBlock = getMaxUsedJobIdInRange(blockStart, blockEnd)
+        val storedNextId = getStoredNextJobId() ?: blockStart
+        val candidate = maxOf(
+            blockStart,
+            if (storedNextId in blockStart..blockEnd) storedNextId else blockStart,
+            if (maxUsedInBlock != null) maxUsedInBlock + 1L else blockStart
+        )
+        return if (candidate in blockStart..blockEnd) candidate else null
+    }
+
     @Transaction
     suspend fun allocateNextJobId(): Long {
         val allocatedId = peekNextJobId()
+        saveJobIdSequence(JobIdSequenceEntity(nextId = allocatedId + 1L))
+        return allocatedId
+    }
+
+    @Transaction
+    suspend fun allocateNextJobIdInBlock(blockStart: Long, blockEnd: Long): Long? {
+        val allocatedId = peekNextJobIdInBlock(blockStart, blockEnd) ?: return null
         saveJobIdSequence(JobIdSequenceEntity(nextId = allocatedId + 1L))
         return allocatedId
     }
@@ -481,7 +529,7 @@ interface JobDao {
     """)
     suspend fun getJobIdsEligibleForArchive(threshold: Long): List<Long>
 
-    @Query("UPDATE jobs SET isArchived = 1, lastModified = :timestamp WHERE jobId IN (:jobIds) AND isArchived = 0 AND isDeleted = 0")
+    @Query("UPDATE jobs SET isArchived = 1, lastModified = :timestamp WHERE jobId IN (:jobIds) AND status IN ('Delivered', 'Return') AND isArchived = 0 AND isDeleted = 0")
     suspend fun markJobsArchivedByIdsInternal(jobIds: List<Long>, timestamp: Long): Int
 
     suspend fun markJobsArchivedByIds(jobIds: List<Long>, timestamp: Long): Int {
@@ -511,6 +559,25 @@ interface JobDao {
         ) < :threshold
     """)
     suspend fun markAsArchived(threshold: Long, timestamp: Long): Int
+
+    @Query("""
+        SELECT jobId FROM jobs
+        WHERE status IN ('Delivered', 'Return')
+        AND isArchived = 1
+        AND isDeleted = 0
+        AND COALESCE(
+            (SELECT MAX(e.timestamp) FROM job_events e
+             WHERE e.jobId = jobs.jobId
+               AND e.isDeleted = 0
+               AND e.eventType = 'STATUS_CHANGE'
+               AND (
+                   e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%'
+                   OR e.description LIKE 'Return%' OR e.description LIKE '[Policy Override] Return%'
+               )),
+            lastModified
+        ) >= :cutoff
+    """)
+    suspend fun getRecentArchivedDeliveredIds(cutoff: Long): List<Long>
 
     @Query("""
         UPDATE jobs SET isArchived = 0, lastModified = :timestamp

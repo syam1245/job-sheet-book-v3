@@ -10,6 +10,8 @@ import androidx.room.withTransaction
 import com.example.jobsheetbook.data.local.AppDatabase
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
+import com.example.jobsheetbook.data.local.entities.ComponentRateEntity
+import com.example.jobsheetbook.data.local.entities.WorkDayEntity
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
@@ -41,9 +43,9 @@ enum class CustomerScope { ACTIVE_ONLY, ALL }
 enum class ExportFormat(val extension: String) { CSV("csv"), JSON("json") }
 
 private fun csvText(value: String): String {
-    val firstMeaningfulChar = value.indexOfFirst { !it.isWhitespace() }
-    val needsFormulaProtection = firstMeaningfulChar >= 0 &&
-        value[firstMeaningfulChar] in "=+-@"
+    val firstMeaningfulChar = value.indexOfFirst { !it.isWhitespace() && it != '\u00A0' }
+    val needsFormulaProtection = (firstMeaningfulChar >= 0 && value[firstMeaningfulChar] in "=+-@") ||
+        value.startsWith('\t') || value.startsWith('\r') || value.startsWith('\n')
     val safeValue = if (needsFormulaProtection) "'$value" else value
     return "\"${safeValue.replace("\"", "\"\"")}\""
 }
@@ -72,42 +74,50 @@ class DataExportManager @Inject constructor(
             allDbJobs
         }
 
-        val allJobIds = jobs.map { it.jobId }
+        val allJobIds = jobs.map { it.jobId }.toSet()
         val events = jobEventDao.getAllEventsList().filter { it.jobId in allJobIds }
         val chipLevelData = chipLevelRepo.chipLevelData.value
         val partsOrders = partsOrderRepo.getAllPendingStates().filter { it.jobId in allJobIds }
 
         val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
         val fileName = "JobSheetBook_backup_$timestamp.${format.extension}"
         val file = File(downloadsDir, fileName)
 
         if (format == ExportFormat.JSON) {
+            val componentRates = appDatabase.componentRateDao().getAllRatesList().filter { !it.isDeleted }
+            val workDays = appDatabase.workDayDao().getAllWorkDaysList().filter { !it.isDeleted }
+            val displaySeq = syncPreferences.getRawDisplayJobSequence()
             val exportMap = mapOf(
                 "export_date" to exportTimestamp(),
-                "scope" to scope.name.lowercase(),
+                "scope" to scope.name.lowercase(Locale.ROOT),
                 // Device passwords are local-only secrets and must never be included in exports.
                 "jobs" to jobs.map { it.copy(devicePassword = "") },
                 "events" to events,
                 "chip_level_info" to chipLevelData.values.filter { it.jobId in allJobIds },
-                "parts_orders" to partsOrders
+                "parts_orders" to partsOrders,
+                "component_rates" to componentRates,
+                "work_days" to workDays,
+                "display_job_sequence" to displaySeq?.let { mapOf("year" to it.first, "last_serial" to it.second) }
             )
-            file.writeText(gson.toJson(exportMap))
-        } else {
-            // CSV Format
-            val sb = StringBuilder()
-            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-            // Write Jobs
-            sb.appendLine("job_id,display_id,customer_name,device_make,device_model,status,remarks,created_at,chip_level_status,tm_cost,final_cost")
-            for (job in jobs) {
-                val chipInfo = chipLevelData[job.jobId]
-                val tmStatus = TechMechStatusUtil.getOutcomeLabel(job.status)
-                val tmCost = chipInfo?.tmCost ?: 0
-                val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
-                val dateStr = dateFormat.format(Date(job.createdAt))
-                sb.appendLine("${job.jobId},${csvText(job.displayId)},${csvText(job.customerName)},${csvText(job.make)},${csvText(job.model)},${csvText(job.status)},${csvText(job.remarks)},$dateStr,${csvText(tmStatus)},$tmCost,$finalCost")
+            file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                gson.toJson(exportMap, writer)
             }
-            file.writeText(sb.toString())
+        } else {
+            // Stream CSV with UTF-8 BOM so Excel renders ₹ and non-ASCII text properly.
+            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+            file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write("\uFEFF")
+                writer.appendLine("job_id,display_id,customer_name,device_make,device_model,status,remarks,created_at,chip_level_status,tm_cost,final_cost")
+                for (job in jobs) {
+                    val chipInfo = chipLevelData[job.jobId]
+                    val tmStatus = TechMechStatusUtil.getOutcomeLabel(job.status)
+                    val tmCost = chipInfo?.tmCost ?: 0
+                    val finalCost = CostUtil.resolveFinalCost(job.finalCost, chipInfo?.finalCost, job.finalCostManualOverride)
+                    val dateStr = dateFormat.format(Date(job.createdAt))
+                    writer.appendLine("${job.jobId},${csvText(job.displayId)},${csvText(job.customerName)},${csvText(job.make)},${csvText(job.model)},${csvText(job.status)},${csvText(job.remarks)},$dateStr,${csvText(tmStatus)},$tmCost,$finalCost")
+                }
+            }
         }
         file
     }
@@ -179,17 +189,30 @@ class DataExportManager @Inject constructor(
 
     suspend fun restoreDatabase(file: File): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         try {
-            val jsonString = file.readText()
-            val type = object : TypeToken<Map<String, Any>>() {}.type
-            val map: Map<String, Any> = gson.fromJson(jsonString, type)
+            val type = object : TypeToken<Map<String, Any?>>() {}.type
+            val map: Map<String, Any?> = file.bufferedReader(Charsets.UTF_8).use { reader ->
+                gson.fromJson(reader, type)
+            } ?: throw IllegalArgumentException("Invalid backup file: Empty or malformed JSON.")
 
-            if (!map.containsKey("jobs")) {
-                throw IllegalArgumentException("Invalid backup file: Missing jobs data.")
+            val rawJobs = map["jobs"]
+            if (rawJobs !is List<*>) {
+                throw IllegalArgumentException("Invalid backup file: Missing or invalid jobs array.")
             }
 
-            val jobsJson = gson.toJson(map["jobs"])
-            val jobsType = object : TypeToken<List<JobEntity>>() {}.type
-            val jobs: List<JobEntity> = gson.fromJson(jobsJson, jobsType)
+            // Parse via JobEntity.fromMap so omitted fields from older backups get safe Kotlin defaults,
+            // devicePassword is always stripped, and generic collections are safely type-checked.
+            val jobs: List<JobEntity> = rawJobs.mapNotNull { elem ->
+                val rawMap = elem as? Map<*, *> ?: return@mapNotNull null
+                val stringKeyMap = rawMap.entries.mapNotNull { (k, v) ->
+                    (k as? String)?.let { it to v }
+                }.toMap()
+                JobEntity.fromMap(stringKeyMap)
+            }
+
+            val validJobs = jobs.filter { it.jobId > 0L }.distinctBy { it.jobId }
+            if (validJobs.isEmpty() && jobs.isNotEmpty()) {
+                throw IllegalArgumentException("Invalid backup file: No valid job records found.")
+            }
 
             val eventsJson = gson.toJson(map["events"])
             val eventsType = object : TypeToken<List<JobEventEntity>>() {}.type
@@ -203,24 +226,63 @@ class DataExportManager @Inject constructor(
             val partsType = object : TypeToken<List<PartsOrderState>>() {}.type
             val parts: List<PartsOrderState> = gson.fromJson(partsJson, partsType) ?: emptyList()
 
-            val customersMap = jobs.groupBy { job ->
+            val rawRates = map["component_rates"]
+            val hasValidComponentRatesKey = rawRates is List<*>
+            val restoredRates: List<ComponentRateEntity> = if (hasValidComponentRatesKey) {
+                val ratesJson = gson.toJson(rawRates)
+                val ratesType = object : TypeToken<List<ComponentRateEntity>>() {}.type
+                gson.fromJson<List<ComponentRateEntity>>(ratesJson, ratesType)
+                    ?.filter { it.id.isNotBlank() && it.name.isNotBlank() }
+                    ?.map { it.copy(accountsCost = it.accountsCost.coerceAtLeast(0), customerPrice = it.customerPrice?.coerceAtLeast(0), isDeleted = false) }
+                    ?: emptyList()
+            } else {
+                emptyList()
+            }
+
+            val rawWorkDays = map["work_days"]
+            val hasValidWorkDaysKey = rawWorkDays is List<*>
+            val restoredWorkDays: List<WorkDayEntity> = if (hasValidWorkDaysKey) {
+                val workDaysJson = gson.toJson(rawWorkDays)
+                val workDaysType = object : TypeToken<List<WorkDayEntity>>() {}.type
+                gson.fromJson<List<WorkDayEntity>>(workDaysJson, workDaysType)
+                    ?.filter { it.dateKey.isNotBlank() && it.status.isNotBlank() }
+                    ?.map { it.copy(isDeleted = false) }
+                    ?: emptyList()
+            } else {
+                emptyList()
+            }
+
+            if (validJobs.isEmpty() && restoredRates.isEmpty() && restoredWorkDays.isEmpty()) {
+                throw IllegalArgumentException("Invalid backup file: Refusing to wipe existing data with an empty backup.")
+            }
+
+            val customersMap = validJobs.groupBy { job ->
                 if (job.customerPhone.isNotBlank()) "phone:${job.customerPhone}" else "walkin:${job.jobId}"
             }
             val now = System.currentTimeMillis()
             val customersToInsert = customersMap.mapNotNull { (_, customerJobs) ->
-                val validJobs = customerJobs.sortedBy { it.createdAt }
-                if (validJobs.isEmpty()) return@mapNotNull null
-                val latestJob = validJobs.last()
-                val name = validJobs.maxByOrNull { it.createdAt }?.customerName ?: ""
+                val validCustomerJobs = customerJobs.sortedBy { it.createdAt }
+                if (validCustomerJobs.isEmpty()) return@mapNotNull null
+                val latestJob = validCustomerJobs.last()
+                val name = validCustomerJobs.maxByOrNull { it.createdAt }?.customerName ?: ""
                 val phone = latestJob.customerPhone
                 if (phone.isBlank()) return@mapNotNull null
                 CustomerEntity(phone, name, now, false)
             }.distinctBy { it.phoneNumber }
-            
-            val maxJobId = jobs.maxOfOrNull { it.jobId } ?: 0L
-            val restoredJobs = jobs.map { it.copy(lastModified = now) }
-            val restoredEvents = events.map { it.copy(lastModified = now) }
-            val restoredChips = chips.map { it.copy(lastSyncUpdate = now) }
+
+            val maxJobId = validJobs.maxOfOrNull { it.jobId } ?: 0L
+            // Device passwords are local-only secrets; never import arbitrary passwords from backup files.
+            val restoredJobs = validJobs.map {
+                it.copy(
+                    devicePassword = "",
+                    finalCost = it.finalCost.coerceAtLeast(0),
+                    lastModified = now
+                )
+            }
+            val restoredEvents = events.filter { it.jobId > 0L && it.eventId.isNotBlank() }.map { it.copy(lastModified = now) }
+            val restoredChips = chips.filter { it.jobId > 0L }.map { it.copy(lastSyncUpdate = now) }
+            val stampedRates = restoredRates.map { it.copy(updatedAt = now) }
+            val stampedWorkDays = restoredWorkDays.map { it.copy(updatedAt = now) }
 
             val outboxEntries = buildList {
                 restoredJobs.forEach { job ->
@@ -263,6 +325,26 @@ class DataExportManager @Inject constructor(
                         )
                     )
                 }
+                stampedRates.forEach { rate ->
+                    add(
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.rateKey(rate.id),
+                            entityType = SyncOutboxEntity.TYPE_RATE,
+                            entityId = rate.id,
+                            updatedAt = rate.updatedAt
+                        )
+                    )
+                }
+                stampedWorkDays.forEach { workDay ->
+                    add(
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.workDayKey(workDay.dateKey),
+                            entityType = SyncOutboxEntity.TYPE_WORK_DAY,
+                            entityId = workDay.dateKey,
+                            updatedAt = workDay.updatedAt
+                        )
+                    )
+                }
             }
 
             val previousChips = chipLevelRepo.getAllRecords()
@@ -290,28 +372,52 @@ class DataExportManager @Inject constructor(
 
                 jobDao.saveJobIdSequence(JobIdSequenceEntity(JobIdSequenceEntity.SINGLETON_ID, maxJobId + 1))
 
+                val (currentYear, _) = DisplayJobIdFormatter.yearAndMonth()
+                val restoredMaxDisplaySerial = restoredJobs
+                    .mapNotNull { it.displayJobId?.let(DisplayJobIdFormatter::parse) }
+                    .filter { it.year == currentYear }
+                    .maxOfOrNull { it.serial } ?: 0
+                if (restoredMaxDisplaySerial > 0) {
+                    syncPreferences.setDisplayJobSequence(currentYear, restoredMaxDisplaySerial)
+                }
+
                 if (outboxEntries.isNotEmpty()) {
                     appDatabase.syncOutboxDao().upsertAll(outboxEntries)
                 }
 
-                try {
-                    chipLevelRepo.deleteAllRecords()
-                    partsOrderRepo.deleteAllStates()
-
-                    for (chip in restoredChips) {
-                        chipLevelRepo.saveChipLevelInfo(chip, preserveLastModified = true)
+                if (hasValidComponentRatesKey) {
+                    appDatabase.componentRateDao().deleteAllRates()
+                    if (stampedRates.isNotEmpty()) {
+                        appDatabase.componentRateDao().upsertRates(stampedRates)
                     }
-
-                    for (part in parts) {
-                        partsOrderRepo.saveState(part)
-                    }
-                } catch (e: Exception) {
-                    chipLevelRepo.deleteAllRecords()
-                    partsOrderRepo.deleteAllStates()
-                    previousChips.forEach { chipLevelRepo.saveChipLevelInfo(it, preserveLastModified = true) }
-                    previousParts.forEach { partsOrderRepo.saveState(it) }
-                    throw e
                 }
+
+                if (hasValidWorkDaysKey) {
+                    appDatabase.workDayDao().deleteAllWorkDays()
+                    if (stampedWorkDays.isNotEmpty()) {
+                        appDatabase.workDayDao().upsertWorkDays(stampedWorkDays)
+                    }
+                }
+            }
+
+            // Update SharedPreferences ONLY after the Room transaction commits cleanly.
+            try {
+                chipLevelRepo.deleteAllRecords()
+                partsOrderRepo.deleteAllStates()
+
+                for (chip in restoredChips) {
+                    chipLevelRepo.saveChipLevelInfo(chip, preserveLastModified = true)
+                }
+
+                for (part in parts) {
+                    partsOrderRepo.saveState(part)
+                }
+            } catch (e: Exception) {
+                chipLevelRepo.deleteAllRecords()
+                partsOrderRepo.deleteAllStates()
+                previousChips.forEach { chipLevelRepo.saveChipLevelInfo(it, preserveLastModified = true) }
+                previousParts.forEach { partsOrderRepo.saveState(it) }
+                throw e
             }
 
             syncPreferences.clearAllCursors()
@@ -346,10 +452,13 @@ class DataExportManager @Inject constructor(
     }
 
     suspend fun saveLocalDbSnapshot(context: Context): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        // 1. Force WAL checkpoint
+        // 1. Force WAL checkpoint and fail if blocked so we never copy a partial/inconsistent database.
         appDatabase.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { cursor ->
             if (cursor.moveToFirst()) {
                 val isBlocked = cursor.getInt(0)
+                if (isBlocked != 0) {
+                    throw IllegalStateException("Database is busy; please retry snapshot in a moment.")
+                }
             }
         }
 
@@ -358,7 +467,7 @@ class DataExportManager @Inject constructor(
             throw java.lang.IllegalStateException("Database file not found")
         }
 
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
         val fileName = "JobSheetBook_snapshot_$timestamp.db"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -366,24 +475,35 @@ class DataExportManager @Inject constructor(
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.sqlite3")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/JobSheetBook")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
 
             val uri = context.contentResolver.insert(MediaStore.Files.getContentUri("external"), contentValues)
                 ?: throw java.lang.IllegalStateException("Failed to create MediaStore entry")
 
-            context.contentResolver.openOutputStream(uri)?.use { output ->
-                FileInputStream(dbFile).use { input ->
-                    input.copyTo(output)
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    FileInputStream(dbFile).use { input ->
+                        input.copyTo(output)
+                    }
+                } ?: throw java.lang.IllegalStateException("Failed to open output stream")
+
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
-            } ?: throw java.lang.IllegalStateException("Failed to open output stream")
+                context.contentResolver.update(uri, publishValues, null, null)
+            } catch (e: Exception) {
+                context.contentResolver.delete(uri, null, null)
+                throw e
+            }
 
             return@withContext "Documents/JobSheetBook/$fileName"
         } else {
             // Fallback for API 24-28
             val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
             val appDir = File(docsDir, "JobSheetBook")
-            if (!appDir.exists()) {
-                appDir.mkdirs()
+            if (!appDir.exists() && !appDir.mkdirs()) {
+                throw IllegalStateException("Failed to create snapshot directory")
             }
             val destFile = File(appDir, fileName)
             FileInputStream(dbFile).use { input ->

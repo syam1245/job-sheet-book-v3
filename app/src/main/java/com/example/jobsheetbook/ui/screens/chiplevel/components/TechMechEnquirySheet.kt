@@ -83,7 +83,11 @@ fun launchWhatsAppShare(context: Context, message: String) {
     try {
         when {
             regularInstalled && businessInstalled -> {
-                val chooser = Intent.createChooser(sendIntent, context.getString(R.string.choose_whatsapp))
+                val waRegular = Intent(sendIntent).setPackage("com.whatsapp")
+                val waBusiness = Intent(sendIntent).setPackage("com.whatsapp.w4b")
+                val chooser = Intent.createChooser(waRegular, context.getString(R.string.choose_whatsapp)).apply {
+                    putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(waBusiness))
+                }
                 context.startActivity(chooser)
             }
             regularInstalled -> {

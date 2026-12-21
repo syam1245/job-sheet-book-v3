@@ -22,6 +22,8 @@ data class SyncOutboxEntity(
         const val TYPE_CHIP = "CHIP"
         const val TYPE_CHIP_DELETE = "CHIP_DELETE"
         const val TYPE_JOB_PERM_DELETE = "JOB_PERM_DELETE"
+        const val TYPE_RATE = "RATE"
+        const val TYPE_WORK_DAY = "WORK_DAY"
 
         fun jobKey(jobId: Long) = "$TYPE_JOB:$jobId"
         fun customerKey(phone: String) = "$TYPE_CUSTOMER:$phone"
@@ -29,5 +31,7 @@ data class SyncOutboxEntity(
         fun chipKey(jobId: Long) = "$TYPE_CHIP:$jobId"
         fun chipDeleteKey(jobId: Long) = "$TYPE_CHIP_DELETE:$jobId"
         fun jobPermDeleteKey(jobId: Long) = "$TYPE_JOB_PERM_DELETE:$jobId"
+        fun rateKey(id: String) = "$TYPE_RATE:$id"
+        fun workDayKey(dateKey: String) = "$TYPE_WORK_DAY:$dateKey"
     }
 }

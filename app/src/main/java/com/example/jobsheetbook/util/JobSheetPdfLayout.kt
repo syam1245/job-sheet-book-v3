@@ -52,10 +52,17 @@ internal object JobSheetPdfLayout {
             }
 
             writer.finish()
-            val outputDirectory = context.getExternalFilesDir(null) ?: context.filesDir
+            val outputDirectory = File(context.getExternalFilesDir(null) ?: context.filesDir, "exports").apply { mkdirs() }
             val file = File(outputDirectory, "Job_${job.jobId}.pdf")
-            FileOutputStream(file).use(document::writeTo)
+            try {
+                FileOutputStream(file).use(document::writeTo)
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
             file
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("PdfGenerator", "Failed to generate job sheet PDF", e)
             null
@@ -94,7 +101,11 @@ internal object JobSheetPdfLayout {
             val ruleEndX = if (qrBitmap != null) 430f else RIGHT_MARGIN
             canvas.drawLine(LEFT_MARGIN, 82f, ruleEndX, 82f, paint)
             qrBitmap?.let { bitmap ->
-                canvas.drawBitmap(bitmap, 445f, 40f, paint)
+                try {
+                    canvas.drawBitmap(bitmap, 445f, 40f, paint)
+                } finally {
+                    bitmap.recycle()
+                }
             }
             y = 96f
         }

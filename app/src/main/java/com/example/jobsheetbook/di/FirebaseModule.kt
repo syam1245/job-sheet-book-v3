@@ -1,7 +1,9 @@
 package com.example.jobsheetbook.di
 
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.ktx.firestore
 import com.google.firebase.ktx.Firebase
 import dagger.Module
@@ -16,11 +18,18 @@ object FirebaseModule {
 
     @Provides
     @Singleton
+    fun provideFirebaseAuth(): FirebaseAuth = FirebaseAuth.getInstance()
+
+    @Provides
+    @Singleton
     fun provideFirestore(): FirebaseFirestore {
         val firestore = Firebase.firestore
         try {
+            val cacheSettings = PersistentCacheSettings.newBuilder()
+                .setSizeBytes(25L * 1024 * 1024) // 25MB cap for offline persistence
+                .build()
             val settings = FirebaseFirestoreSettings.Builder()
-                .setCacheSizeBytes(25L * 1024 * 1024) // 25MB cap for offline persistence
+                .setLocalCacheSettings(cacheSettings)
                 .build()
             firestore.firestoreSettings = settings
         } catch (e: Exception) {

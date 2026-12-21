@@ -5,21 +5,25 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.jobsheetbook.data.local.dao.ComponentRateDao
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
 import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
+import com.example.jobsheetbook.data.local.dao.WorkDayDao
+import com.example.jobsheetbook.data.local.entities.ComponentRateEntity
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
 import com.example.jobsheetbook.data.local.entities.JobDeletionEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity
 import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
+import com.example.jobsheetbook.data.local.entities.WorkDayEntity
 
 @Database(
-    entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class, JobDeletionEntity::class, JobIdSequenceEntity::class, SyncOutboxEntity::class],
-    version = 16,
+    entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class, JobDeletionEntity::class, JobIdSequenceEntity::class, SyncOutboxEntity::class, ComponentRateEntity::class, WorkDayEntity::class],
+    version = 18,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -29,6 +33,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun jobDeletionDao(): JobDeletionDao
     abstract fun jobEventDao(): JobEventDao
     abstract fun syncOutboxDao(): SyncOutboxDao
+    abstract fun componentRateDao(): ComponentRateDao
+    abstract fun workDayDao(): WorkDayDao
 
     companion object {
         val MIGRATION_6_7 = object : Migration(6, 7) {
@@ -217,9 +223,15 @@ abstract class AppDatabase : RoomDatabase() {
                     cursor.close()
                 }
                 legacyPasswords.forEach { (jobId, password) ->
+                    val encrypted = try {
+                        DevicePasswordCrypto.encrypt(password)
+                    } catch (e: Exception) {
+                        android.util.Log.e("AppDatabase", "Keystore encryption failed during migration 12->13 for job $jobId", e)
+                        password
+                    }
                     db.execSQL(
                         "UPDATE `jobs` SET `devicePassword` = ? WHERE `jobId` = ?",
-                        arrayOf(DevicePasswordCrypto.encrypt(password), jobId)
+                        arrayOf(encrypted, jobId)
                     )
                 }
             }
@@ -296,6 +308,45 @@ abstract class AppDatabase : RoomDatabase() {
                         PRIMARY KEY(`outboxKey`)
                     )
                 """.trimIndent())
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `component_rates` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `brand` TEXT NOT NULL,
+                        `specOrVariant` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `accountsCost` INTEGER NOT NULL,
+                        `customerPrice` INTEGER,
+                        `supplier` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_component_rates_isDeleted_updatedAt` ON `component_rates` (`isDeleted`, `updatedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_component_rates_category` ON `component_rates` (`category`)")
+            }
+        }
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `work_days` (
+                        `dateKey` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        PRIMARY KEY(`dateKey`)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_work_days_isDeleted_dateKey` ON `work_days` (`isDeleted`, `dateKey`)")
             }
         }
     }

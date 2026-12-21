@@ -3,11 +3,13 @@ package com.example.jobsheetbook.di
 import android.content.Context
 import androidx.room.Room
 import com.example.jobsheetbook.data.local.AppDatabase
+import com.example.jobsheetbook.data.local.dao.ComponentRateDao
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
 import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
+import com.example.jobsheetbook.data.local.dao.WorkDayDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -38,7 +40,9 @@ object DatabaseModule {
             AppDatabase.MIGRATION_12_13,
             AppDatabase.MIGRATION_13_14,
             AppDatabase.MIGRATION_14_15,
-            AppDatabase.MIGRATION_15_16
+            AppDatabase.MIGRATION_15_16,
+            AppDatabase.MIGRATION_16_17,
+            AppDatabase.MIGRATION_17_18
         )
         // Never silently erase a user's job history when a migration path is missing.
         // Supported upgrades (v6+) use the explicit migrations above. Older or newer
@@ -69,5 +73,15 @@ object DatabaseModule {
     @Provides
     fun provideSyncOutboxDao(database: AppDatabase): SyncOutboxDao {
         return database.syncOutboxDao()
+    }
+
+    @Provides
+    fun provideComponentRateDao(database: AppDatabase): ComponentRateDao {
+        return database.componentRateDao()
+    }
+
+    @Provides
+    fun provideWorkDayDao(database: AppDatabase): WorkDayDao {
+        return database.workDayDao()
     }
 }

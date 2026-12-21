@@ -53,12 +53,14 @@ object WhatsAppUtil {
         }
     }
 
+    private val PIPE_SPLIT_REGEX = Regex("\\s*\\|\\s*")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+
     fun formatComplaintSummary(remarks: String): String {
         val trimmed = remarks.trim()
         if (trimmed.isBlank()) return ""
-        val clean = trimmed.replace(Regex("\\s*\\|\\s*"), ", ")
-            .replace(Regex("\\s+"), " ")
-        return clean
+        return trimmed.replace(PIPE_SPLIT_REGEX, ", ")
+            .replace(MULTI_SPACE_REGEX, " ")
     }
 
     fun generateStatusMessage(job: Job): String {
@@ -116,7 +118,7 @@ object WhatsAppUtil {
             JobStatus.SENT_OUT, JobStatus.CHIP_LEVEL -> 
                 "we have sent out $deviceShort for Chip-Level service. We will keep you updated on the progress."
             JobStatus.RETURNED_AWAITING_DELIVERY -> 
-                "your $deviceShort has been received back from Chip-Level service and is awaiting final inspection and delivery."
+                "$deviceShort has been received back from Chip-Level service and is awaiting final inspection and delivery."
             JobStatus.PENDING -> {
                 val reason = if (pendingReason.isNotBlank()) "\nReason: $pendingReason." else ""
                 "repair for $deviceShort is currently on hold. We will resume the work as soon as possible.$reason"
@@ -147,7 +149,7 @@ object WhatsAppUtil {
             ""
         }
 
-        val footer = if (status.equals("Received", ignoreCase = true)) {
+        val footer = if (JobStatus.fromString(status) == JobStatus.RECEIVED) {
             "\n\nRegards,\n$SHOP_NAME"
         } else {
             ""

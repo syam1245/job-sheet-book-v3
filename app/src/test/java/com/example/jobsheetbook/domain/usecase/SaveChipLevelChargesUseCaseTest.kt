@@ -27,6 +27,7 @@ class SaveChipLevelChargesUseCaseTest {
 
     @Before
     fun setup() {
+        coEvery { chipLevelRepo.saveChipLevelInfo(any(), any()) } answers { firstArg() }
         useCase = SaveChipLevelChargesUseCase(chipLevelRepo, jobRepository, manageJobUseCase)
     }
 

@@ -307,10 +307,15 @@ private fun TechMechEditForm(
 
     val currentTmCost = tmCost.toIntOrNull() ?: 0
     val currentFinalCost = finalCost.toIntOrNull() ?: 0
+    val initialFinalCost = com.example.jobsheetbook.util.CostUtil.resolveFinalCost(
+        item.job.finalCost,
+        item.info.finalCost,
+        item.job.finalCostManualOverride
+    )
     val isFieldChanged = tmJobId != item.info.tmJobId ||
             workDone != item.info.workDone ||
             currentTmCost != item.info.tmCost ||
-            currentFinalCost != item.info.finalCost
+            currentFinalCost != initialFinalCost
     val isFinalCostMismatch = currentFinalCost != item.job.finalCost &&
         (!item.job.finalCostManualOverride || currentFinalCost > 0)
     val isSaveEnabled = isFieldChanged || isFinalCostMismatch
@@ -346,7 +351,7 @@ private fun TechMechEditForm(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
                 value = tmCost,
-                onValueChange = { onTmCostChange(it.filter { c -> c.isDigit() }) },
+                onValueChange = { onTmCostChange(it.filter { c -> c.isDigit() }.take(9)) },
                 label = { Text("TM Cost (₹)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.weight(1f),
@@ -354,7 +359,7 @@ private fun TechMechEditForm(
             )
             OutlinedTextField(
                 value = finalCost,
-                onValueChange = { onFinalCostChange(it.filter { c -> c.isDigit() }) },
+                onValueChange = { onFinalCostChange(it.filter { c -> c.isDigit() }.take(9)) },
                 label = { Text("Final Cost (₹)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 supportingText = if (item.job.finalCostManualOverride) {

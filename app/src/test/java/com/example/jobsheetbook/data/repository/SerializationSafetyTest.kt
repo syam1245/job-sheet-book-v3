@@ -1,5 +1,6 @@
 package com.example.jobsheetbook.data.repository
 
+import com.example.jobsheetbook.data.local.entities.ComponentRateEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.google.gson.Gson
@@ -309,5 +310,63 @@ class SerializationSafetyTest {
 
         val deserialized = gson.fromJson(json, JobEventEntity::class.java)
         assertEquals(event, deserialized)
+    }
+
+    @Test
+    fun componentRateEntity_serializedKeysMatchPropertyNames() {
+        val rate = ComponentRateEntity(
+            id = "rate-1",
+            name = "Laptop charger",
+            brand = "Dell",
+            specOrVariant = "65W C-type",
+            category = "Charger",
+            accountsCost = 2200,
+            customerPrice = 2700,
+            supplier = "Accounts",
+            notes = "Original adapter",
+            updatedAt = 5000L,
+            isDeleted = false
+        )
+        val json = gson.toJson(rate)
+        val jsonObject = JsonParser.parseString(json).asJsonObject
+
+        val expectedKeys = setOf(
+            "id", "name", "brand", "specOrVariant", "category",
+            "accountsCost", "customerPrice", "supplier", "notes",
+            "updatedAt", "isDeleted"
+        )
+        assertEquals(expectedKeys, jsonObject.keySet())
+
+        val deserialized = gson.fromJson(json, ComponentRateEntity::class.java)
+        assertEquals(rate, deserialized)
+    }
+
+    @Test
+    fun lineItem_withAccountsCostSnapshot_roundTripsInJobEntityMap() {
+        val item = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = "rate:r1",
+            name = "Dell Laptop charger",
+            variant = "65W C-type",
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = 2700,
+            accountsCostSnapshot = 2200
+        )
+        val entity = JobEntity(
+            jobId = 10L,
+            customerPhone = "9876543210",
+            customerName = "Test",
+            itemType = "Laptop",
+            make = "Dell",
+            model = "Latitude",
+            serialNumber = "",
+            devicePassword = "",
+            remarks = "Charger",
+            lineItems = listOf(item)
+        )
+        val roundTripped = JobEntity.fromMap(entity.toMap())
+        assertEquals(1, roundTripped.lineItems.size)
+        assertEquals(2200, roundTripped.lineItems[0].accountsCostSnapshot)
+        assertEquals(2700, roundTripped.lineItems[0].unitPrice)
     }
 }

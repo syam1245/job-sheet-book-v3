@@ -1,9 +1,9 @@
 package com.example.jobsheetbook
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
-import com.example.jobsheetbook.data.sync.FirestoreSyncManager
 import dagger.hilt.android.HiltAndroidApp
 import coil.Coil
 import coil.ImageLoader
@@ -12,9 +12,6 @@ import javax.inject.Inject
 
 @HiltAndroidApp
 class JobSheetApplication : Application(), Configuration.Provider {
-    
-    @Inject
-    lateinit var syncManager: FirestoreSyncManager
 
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
@@ -34,25 +31,26 @@ class JobSheetApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         
-        // Global Uncaught Exception Handler to capture and persist any unexpected crash
+        // Global Uncaught Exception Handler — persist detailed stack traces only in debuggable builds
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                val sw = java.io.StringWriter()
-                throwable.printStackTrace(java.io.PrintWriter(sw))
-                val stackTrace = sw.toString()
-                android.util.Log.e("CRASH_HANDLER", "FATAL CRASH in thread [${thread.name}]: $stackTrace")
-                
-                getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
-                    .edit()
-                    .putString("last_crash_trace", stackTrace)
-                    .putString("last_crash_thread", thread.name)
-                    .putLong("last_crash_time", System.currentTimeMillis())
-                    .commit()
-                    
-                try {
-                    filesDir.resolve("last_crash.txt").writeText(stackTrace)
-                } catch (_: Exception) {}
+                if (isDebuggable) {
+                    val sw = java.io.StringWriter()
+                    throwable.printStackTrace(java.io.PrintWriter(sw))
+                    val stackTrace = sw.toString()
+                    android.util.Log.e("CRASH_HANDLER", "FATAL CRASH in thread [${thread.name}]: $stackTrace")
+
+                    getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("last_crash_trace", stackTrace)
+                        .putString("last_crash_thread", thread.name)
+                        .putLong("last_crash_time", System.currentTimeMillis())
+                        .commit()
+                } else {
+                    android.util.Log.e("CRASH_HANDLER", "Fatal crash (${throwable.javaClass.simpleName}) in thread [${thread.name}]")
+                }
             } catch (e: Exception) {
                 android.util.Log.e("CRASH_HANDLER", "Failed to save crash log", e)
             }

@@ -5,12 +5,10 @@ import android.content.SharedPreferences
 import androidx.annotation.Keep
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
-import com.example.jobsheetbook.util.TechMechStatusUtil
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,6 +47,9 @@ data class ChipLevelInfo(
 
     companion object {
         fun fromMap(map: Map<String, Any?>): ChipLevelInfo {
+            // Default missing sync timestamps to 0L so incomplete remote records never overwrite newer local edits.
+            val parsedLastModified = (map["lastModified"] as? Number)?.toLong() ?: 0L
+            val parsedLastSyncUpdate = (map["lastSyncUpdate"] as? Number)?.toLong() ?: parsedLastModified
             return ChipLevelInfo(
                 jobId = (map["jobId"] as? Number)?.toLong() ?: 0L,
                 tmJobId = (map["tmJobId"] as? String) ?: "",
@@ -59,8 +60,8 @@ data class ChipLevelInfo(
                 // Default to false for records predating the pickedUp feature (safe migration)
                 pickedUp = (map["pickedUp"] as? Boolean) ?: false,
                 pickedUpAt = (map["pickedUpAt"] as? Number)?.toLong(),
-                lastModified = (map["lastModified"] as? Number)?.toLong() ?: System.currentTimeMillis(),
-                lastSyncUpdate = (map["lastSyncUpdate"] as? Number)?.toLong() ?: ((map["lastModified"] as? Number)?.toLong() ?: System.currentTimeMillis()),
+                lastModified = parsedLastModified,
+                lastSyncUpdate = parsedLastSyncUpdate,
                 isDeleted = (map["isDeleted"] as? Boolean) ?: false
             )
         }
@@ -108,7 +109,7 @@ class ChipLevelRepository @Inject constructor(
         return map
     }
 
-    fun saveChipLevelInfo(info: ChipLevelInfo, preserveLastModified: Boolean = false) {
+    fun saveChipLevelInfo(info: ChipLevelInfo, preserveLastModified: Boolean = false): ChipLevelInfo {
         synchronized(lock) {
             val updatedInfo = if (preserveLastModified) {
                 // Keep the cloud version when importing. This timestamp is used for
@@ -128,6 +129,7 @@ class ChipLevelRepository @Inject constructor(
                 currentMap[updatedInfo.jobId] = updatedInfo
             }
             _chipLevelData.value = currentMap
+            return updatedInfo
         }
     }
 
@@ -147,7 +149,7 @@ class ChipLevelRepository @Inject constructor(
             // Write a tombstone to SharedPreferences so uploadChipLevel() can push isDeleted=true
             // to Firestore. This prevents the record from being re-inserted during the next sync.
             val now = System.currentTimeMillis()
-            val existing = _chipLevelData.value[jobId]
+            val existing = _chipLevelData.value[jobId] ?: readStoredRecord(jobId)
             val tombstone = (existing ?: ChipLevelInfo(jobId = jobId, tmJobId = "", workDone = ""))
                 .copy(isDeleted = true, lastModified = now, lastSyncUpdate = now)
             val json = gson.toJson(tombstone)

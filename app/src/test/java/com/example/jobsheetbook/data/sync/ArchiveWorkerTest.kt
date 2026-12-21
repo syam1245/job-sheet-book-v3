@@ -66,7 +66,7 @@ class ArchiveWorkerTest {
         verify(exactly = 1) {
             workManager.enqueueUniqueWork(
                 "sync_after_archive",
-                ExistingWorkPolicy.REPLACE,
+                ExistingWorkPolicy.KEEP,
                 capture(requestSlot)
             )
         }

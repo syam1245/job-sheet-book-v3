@@ -75,7 +75,7 @@ object ServiceCatalog {
             kind = LineItemKind.SPARE,
             priceType = PriceType.FIXED,
             defaultPrice = 2000,
-            expectedPartCategories = setOf("Keyboard", "Motherboard")
+            expectedPartCategories = setOf("Keyboard")
         ),
         CatalogItem(
             id = "speaker_change",

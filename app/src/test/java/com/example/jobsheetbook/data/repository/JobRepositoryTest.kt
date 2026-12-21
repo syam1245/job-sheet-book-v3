@@ -13,6 +13,7 @@ import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
+import com.example.jobsheetbook.data.sync.SyncPreferences
 import com.example.jobsheetbook.domain.models.Job
 import com.example.jobsheetbook.domain.models.JobStatus
 import io.mockk.coEvery
@@ -36,6 +37,7 @@ class JobRepositoryTest {
     private val jobEventDao = mockk<JobEventDao>(relaxed = true)
     private val syncOutboxDao = mockk<SyncOutboxDao>(relaxed = true)
     private val syncManager = mockk<FirestoreSyncManager>(relaxed = true)
+    private val syncPreferences = mockk<SyncPreferences>(relaxed = true)
     private val context = mockk<Context>(relaxed = true)
 
     private lateinit var repository: JobRepository
@@ -50,7 +52,8 @@ class JobRepositoryTest {
         }
         every { Log.w(any(), any<String>(), any()) } returns 0
         every { Log.w(any(), any<String>()) } returns 0
-        repository = JobRepository(context, appDatabase, customerDao, jobDao, jobDeletionDao, jobEventDao, syncOutboxDao, syncManager)
+        every { syncPreferences.getReservedJobIdBlock() } returns null
+        repository = JobRepository(context, appDatabase, customerDao, jobDao, jobDeletionDao, jobEventDao, syncOutboxDao, syncManager, syncPreferences)
     }
 
     @org.junit.After

@@ -12,6 +12,12 @@ enum class ThemeMode {
     SYSTEM, LIGHT, DARK
 }
 
+data class DashboardScrollState(
+    val firstVisibleItemIndex: Int = 0,
+    val firstVisibleItemScrollOffset: Int = 0,
+    val jobsLimit: Int = 20
+)
+
 @Singleton
 class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
     private val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
@@ -25,5 +31,35 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit { putInt("theme_mode", mode.ordinal) }
         _themeMode.value = mode
+    }
+
+    fun getDashboardScrollState(): DashboardScrollState {
+        return DashboardScrollState(
+            firstVisibleItemIndex = prefs.getInt(KEY_DASHBOARD_SCROLL_INDEX, 0).coerceAtLeast(0),
+            firstVisibleItemScrollOffset = prefs.getInt(KEY_DASHBOARD_SCROLL_OFFSET, 0).coerceAtLeast(0),
+            jobsLimit = prefs.getInt(KEY_DASHBOARD_JOBS_LIMIT, 20).coerceAtLeast(20)
+        )
+    }
+
+    fun setDashboardScrollState(index: Int, offset: Int, jobsLimit: Int) {
+        prefs.edit {
+            putInt(KEY_DASHBOARD_SCROLL_INDEX, index.coerceAtLeast(0))
+            putInt(KEY_DASHBOARD_SCROLL_OFFSET, offset.coerceAtLeast(0))
+            putInt(KEY_DASHBOARD_JOBS_LIMIT, jobsLimit.coerceAtLeast(20))
+        }
+    }
+
+    fun clearDashboardScrollState() {
+        prefs.edit {
+            remove(KEY_DASHBOARD_SCROLL_INDEX)
+            remove(KEY_DASHBOARD_SCROLL_OFFSET)
+            remove(KEY_DASHBOARD_JOBS_LIMIT)
+        }
+    }
+
+    companion object {
+        private const val KEY_DASHBOARD_SCROLL_INDEX = "dashboard_scroll_index"
+        private const val KEY_DASHBOARD_SCROLL_OFFSET = "dashboard_scroll_offset"
+        private const val KEY_DASHBOARD_JOBS_LIMIT = "dashboard_jobs_limit"
     }
 }

@@ -21,6 +21,7 @@ import android.database.sqlite.SQLiteConstraintException
 import com.example.jobsheetbook.data.mappers.toDomain
 import com.example.jobsheetbook.data.mappers.toEntity
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
+import com.example.jobsheetbook.data.sync.SyncPreferences
 import com.example.jobsheetbook.data.sync.SyncResult
 import com.example.jobsheetbook.domain.models.Job
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +33,7 @@ import java.util.Calendar
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import com.example.jobsheetbook.util.DisplayJobIdFormatter
 import com.example.jobsheetbook.util.PhoneNormalizer
 
 import android.content.Context
@@ -48,7 +50,8 @@ class JobRepository @Inject constructor(
     private val jobDeletionDao: JobDeletionDao,
     private val jobEventDao: JobEventDao,
     private val syncOutboxDao: SyncOutboxDao,
-    private val syncManager: FirestoreSyncManager
+    private val syncManager: FirestoreSyncManager,
+    private val syncPreferences: SyncPreferences
 ) {
     private fun urgentDateBounds(): Pair<Long, Long> {
         val calendar = Calendar.getInstance().apply {
@@ -177,8 +180,25 @@ class JobRepository @Inject constructor(
             jobDao.getOldJobsCount(ninetyDaysAgoMillis())
         }
 
-    suspend fun unarchiveRecentDelivered(cutoff: Long) =
-        jobDao.unarchiveRecentDelivered(cutoff, System.currentTimeMillis())
+    suspend fun unarchiveRecentDelivered(cutoff: Long) {
+        val now = System.currentTimeMillis()
+        appDatabase.withTransaction {
+            val ids = jobDao.getRecentArchivedDeliveredIds(cutoff)
+            if (ids.isNotEmpty()) {
+                jobDao.unarchiveRecentDelivered(cutoff, now)
+                syncOutboxDao.upsertAll(
+                    ids.map { jobId ->
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.jobKey(jobId),
+                            entityType = SyncOutboxEntity.TYPE_JOB,
+                            entityId = jobId.toString(),
+                            updatedAt = now
+                        )
+                    }
+                )
+            }
+        }
+    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getOverdueJobs(): Flow<List<Job>> =
@@ -210,13 +230,22 @@ class JobRepository @Inject constructor(
 
     suspend fun saveCustomer(customer: CustomerEntity) {
         if (customer.phoneNumber.isBlank()) return
+        val normalizedPhone = when (val res = PhoneNormalizer.normalize(customer.phoneNumber)) {
+            is PhoneNormalizer.Result.Valid -> res.stored
+            else -> customer.phoneNumber.trim()
+        }
+        val normalizedCustomer = customer.copy(phoneNumber = normalizedPhone)
         val updatedCustomer = appDatabase.withTransaction {
-            val existingCustomer = customerDao.getCustomerByPhone(customer.phoneNumber)
-            val shouldSave = existingCustomer == null ||
-                (customer.name.isNotBlank() && existingCustomer.name != customer.name)
+            val existingCustomer = customerDao.getCustomerByPhoneIncludingDeleted(normalizedCustomer.phoneNumber)
+            val shouldSave = when {
+                normalizedCustomer.isDeleted -> existingCustomer != null && !existingCustomer.isDeleted
+                existingCustomer == null -> true
+                existingCustomer.isDeleted -> false // Never silently resurrect a soft-deleted customer
+                else -> normalizedCustomer.name.isNotBlank() && existingCustomer.name != normalizedCustomer.name
+            }
             if (!shouldSave) return@withTransaction null
 
-            val updated = customer.copy(lastModified = System.currentTimeMillis())
+            val updated = normalizedCustomer.copy(lastModified = System.currentTimeMillis())
             customerDao.insertCustomer(updated)
             syncOutboxDao.upsert(
                 SyncOutboxEntity(
@@ -242,6 +271,9 @@ class JobRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val updatedJob = jobEntity.copy(lastModified = now)
         val insertedId = appDatabase.withTransaction {
+            if (jobDeletionDao.isPermanentlyDeleted(updatedJob.jobId)) {
+                throw JobIdConflictException()
+            }
             val id = try {
                 jobDao.insertJob(updatedJob)
             } catch (e: SQLiteConstraintException) {
@@ -278,16 +310,29 @@ class JobRepository @Inject constructor(
                 return@withTransaction null
             }
             val existingJob = jobDao.getJobByIdIncludingDeleted(jobEntity.jobId)
+            var effectiveNormalizedJob = normalizedJob
             if (existingJob != null) {
                 if (existingJob.isDeleted && !normalizedJob.isDeleted) {
                     return@withTransaction null
                 }
+                var existingDecryptionFailed = false
+                val decryptedExistingPassword = try {
+                    DevicePasswordCrypto.decrypt(existingJob.devicePassword)
+                } catch (e: Exception) {
+                    existingDecryptionFailed = true
+                    android.util.Log.e("JobRepository", "Failed to decrypt existing device password for job ${existingJob.jobId}", e)
+                    ""
+                }
+                // Preserve unreadable ciphertext when the user did not explicitly enter a replacement password.
+                if (existingDecryptionFailed && job.devicePassword.isEmpty()) {
+                    effectiveNormalizedJob = effectiveNormalizedJob.copy(devicePassword = existingJob.devicePassword)
+                }
                 val existingForComparison = existingJob.copy(
-                    devicePassword = DevicePasswordCrypto.decrypt(existingJob.devicePassword),
+                    devicePassword = decryptedExistingPassword,
                     lastModified = 0L
                 )
-                val normalizedForComparison = normalizedJob.copy(
-                    devicePassword = job.devicePassword,
+                val normalizedForComparison = effectiveNormalizedJob.copy(
+                    devicePassword = if (existingDecryptionFailed && job.devicePassword.isEmpty()) "" else job.devicePassword,
                     lastModified = 0L
                 )
                 if (existingForComparison == normalizedForComparison) {
@@ -295,7 +340,7 @@ class JobRepository @Inject constructor(
                 }
             }
 
-            val updatedJob = normalizedJob.copy(lastModified = System.currentTimeMillis())
+            val updatedJob = effectiveNormalizedJob.copy(lastModified = System.currentTimeMillis())
             jobDao.updateJob(updatedJob)
             syncOutboxDao.upsert(
                 SyncOutboxEntity(
@@ -337,28 +382,17 @@ class JobRepository @Inject constructor(
 
             val jobRecord = (existingJob ?: jobDao.getJobByIdIncludingDeleted(jobId))
                 ?.copy(isDeleted = true, lastModified = timestamp)
-                ?: JobEntity(
-                    jobId = jobId,
-                    customerPhone = "",
-                    customerName = "",
-                    itemType = "",
-                    make = "",
-                    model = "",
-                    serialNumber = "",
-                    devicePassword = "",
-                    remarks = "",
-                    isDeleted = true,
-                    lastModified = timestamp
-                )
             val deletedEventRecords = events.map { it.copy(isDeleted = true, lastModified = timestamp) }
-            syncOutboxDao.upsert(
-                SyncOutboxEntity(
-                    outboxKey = SyncOutboxEntity.jobKey(jobRecord.jobId),
-                    entityType = SyncOutboxEntity.TYPE_JOB,
-                    entityId = jobRecord.jobId.toString(),
-                    updatedAt = jobRecord.lastModified
+            if (jobRecord != null) {
+                syncOutboxDao.upsert(
+                    SyncOutboxEntity(
+                        outboxKey = SyncOutboxEntity.jobKey(jobRecord.jobId),
+                        entityType = SyncOutboxEntity.TYPE_JOB,
+                        entityId = jobRecord.jobId.toString(),
+                        updatedAt = jobRecord.lastModified
+                    )
                 )
-            )
+            }
             if (deletedEventRecords.isNotEmpty()) {
                 syncOutboxDao.upsertAll(
                     deletedEventRecords.map { event ->
@@ -373,7 +407,9 @@ class JobRepository @Inject constructor(
             }
             jobRecord to deletedEventRecords
         }
-        uploadSafely("Job deletion upload") { syncManager.uploadJob(jobToSync) }
+        if (jobToSync != null) {
+            uploadSafely("Job deletion upload") { syncManager.uploadJob(jobToSync) }
+        }
         deletedEvents.forEach { deletedEvent ->
             uploadSafely("Job event deletion upload") { syncManager.uploadEvent(deletedEvent) }
         }
@@ -474,10 +510,60 @@ class JobRepository @Inject constructor(
     }
 
     suspend fun peekNextJobId(): Long {
+        val block = syncPreferences.getReservedJobIdBlock()
+        if (block != null) {
+            jobDao.peekNextJobIdInBlock(block.first, block.second)?.let { return it }
+        }
         return jobDao.peekNextJobId()
     }
 
+    suspend fun peekNextDisplayJobId(nowMillis: Long = System.currentTimeMillis()): String {
+        val (year, month) = DisplayJobIdFormatter.yearAndMonth(nowMillis)
+        val nextSerial = computeNextDisplaySerial(year)
+        return DisplayJobIdFormatter.format(year, month, nextSerial)
+    }
+
+    suspend fun recordDisplayJobIdUsed(displayJobId: String) {
+        val parsed = DisplayJobIdFormatter.parse(displayJobId) ?: return
+        val current = syncPreferences.getDisplayJobSequence(parsed.year)
+        if (parsed.serial > current) {
+            syncPreferences.setDisplayJobSequence(parsed.year, parsed.serial)
+        }
+    }
+
+    suspend fun isDisplayJobIdTaken(displayJobId: String, excludeJobId: Long? = null): Boolean {
+        val trimmed = displayJobId.trim()
+        if (trimmed.isEmpty()) return false
+        return jobDao.existsByDisplayJobId(trimmed, excludeJobId)
+    }
+
+    private suspend fun computeNextDisplaySerial(year: Int): Int {
+        val yearSuffix = DisplayJobIdFormatter.yearTwoDigits(year)
+        val maxExisting = jobDao.getDisplayJobIdsByYearSuffix(yearSuffix)
+            .mapNotNull { DisplayJobIdFormatter.parse(it) }
+            .filter { it.year == year }
+            .maxOfOrNull { it.serial } ?: 0
+        val stored = syncPreferences.getDisplayJobSequence(year)
+        return maxOf(stored, maxExisting) + 1
+    }
+
     suspend fun getNextJobId(): Long {
+        val block = syncPreferences.getReservedJobIdBlock()
+        if (block != null) {
+            jobDao.allocateNextJobIdInBlock(block.first, block.second)?.let { return it }
+        }
+        // No reserved block or block exhausted: try reserving a fresh collision-free block online.
+        val reserved = try {
+            syncManager.reserveJobIdBlock(jobDao.peekNextJobId())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("JobRepository", "Falling back to local jobId sequence (offline)", e)
+            null
+        }
+        if (reserved != null) {
+            jobDao.allocateNextJobIdInBlock(reserved.first, reserved.second)?.let { return it }
+        }
         return jobDao.allocateNextJobId()
     }
 
@@ -519,7 +605,19 @@ class JobRepository @Inject constructor(
         return syncManager.performFullManualSync(forceFullSync = true)
     }
 
+    suspend fun enqueueChipDelete(jobId: Long) {
+        syncOutboxDao.upsert(
+            SyncOutboxEntity(
+                outboxKey = SyncOutboxEntity.chipDeleteKey(jobId),
+                entityType = SyncOutboxEntity.TYPE_CHIP_DELETE,
+                entityId = jobId.toString(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun uploadChipLevelInfo(info: ChipLevelInfo) {
+        if (info.isDeleted) return
         syncOutboxDao.upsert(
             SyncOutboxEntity(
                 outboxKey = SyncOutboxEntity.chipKey(info.jobId),

@@ -14,8 +14,9 @@ enum class JobStatus(val value: String) {
 
     companion object {
         fun fromString(status: String?): JobStatus {
-            return entries.find { it.value.equals(status, ignoreCase = true) }
-                ?: when (status?.lowercase()) {
+            val normalized = status?.trim() ?: return UNKNOWN
+            return entries.find { it.value.equals(normalized, ignoreCase = true) }
+                ?: when (normalized.lowercase(java.util.Locale.ROOT)) {
                     "in progress", "in-progress" -> IN_PROGRESS
                     else -> UNKNOWN
                 }

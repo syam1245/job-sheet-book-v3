@@ -24,38 +24,45 @@ class ArchiveWorker @AssistedInject constructor(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        // Archiving hides finished jobs from the active list; keep their records for search and sync.
-        val now = System.currentTimeMillis()
-        val sevenDaysAgo = now - (7L * 24 * 60 * 60 * 1000L)
+        return try {
+            // Archiving hides finished jobs from the active list; keep their records for search and sync.
+            val now = System.currentTimeMillis()
+            val sevenDaysAgo = now - (7L * 24 * 60 * 60 * 1000L)
 
-        val archiveIds = jobDao.getJobIdsEligibleForArchive(sevenDaysAgo)
-        val archivedCount = jobDao.markJobsArchivedByIds(archiveIds, now)
-        if (archivedCount > 0) {
-            syncOutboxDao.upsertAll(
-                archiveIds.map { jobId ->
-                    SyncOutboxEntity(
-                        outboxKey = SyncOutboxEntity.jobKey(jobId),
-                        entityType = SyncOutboxEntity.TYPE_JOB,
-                        entityId = jobId.toString(),
-                        updatedAt = now
-                    )
-                }
-            )
-
-            val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build()
+            val archiveIds = jobDao.getJobIdsEligibleForArchive(sevenDaysAgo)
+            val archivedCount = jobDao.markJobsArchivedByIds(archiveIds, now)
+            if (archivedCount > 0) {
+                syncOutboxDao.upsertAll(
+                    archiveIds.map { jobId ->
+                        SyncOutboxEntity(
+                            outboxKey = SyncOutboxEntity.jobKey(jobId),
+                            entityType = SyncOutboxEntity.TYPE_JOB,
+                            entityId = jobId.toString(),
+                            updatedAt = now
+                        )
+                    }
                 )
-                .setInputData(workDataOf("push_only" to true))
-                .build()
-            androidx.work.WorkManager.getInstance(applicationContext).enqueueUniqueWork(
-                "sync_after_archive",
-                ExistingWorkPolicy.REPLACE,
-                syncRequest
-            )
+
+                val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
+                    .setConstraints(
+                        Constraints.Builder()
+                            .setRequiredNetworkType(NetworkType.CONNECTED)
+                            .build()
+                    )
+                    .setInputData(workDataOf("push_only" to true))
+                    .build()
+                androidx.work.WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                    "sync_after_archive",
+                    ExistingWorkPolicy.KEEP,
+                    syncRequest
+                )
+            }
+            Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("ArchiveWorker", "Archive pass failed", e)
+            if (runAttemptCount >= 3) Result.failure() else Result.retry()
         }
-        return Result.success()
     }
 }

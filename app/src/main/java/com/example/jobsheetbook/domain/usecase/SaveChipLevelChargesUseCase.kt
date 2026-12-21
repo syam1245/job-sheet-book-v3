@@ -20,39 +20,43 @@ class SaveChipLevelChargesUseCase @Inject constructor(
         clearManualOverride: Boolean = false
     ) {
         val existing = chipLevelRepo.getChipLevelInfo(jobId)
+        val safeTmCost = tmCost.coerceAtLeast(0)
+        val safeFinalCost = finalCost.coerceAtLeast(0)
+        val isPickedUp = existing?.pickedUp ?: true
         val info = ChipLevelInfo(
             jobId = jobId,
             tmJobId = tmJobId,
-            tmCost = tmCost,
-            finalCost = finalCost,
+            tmCost = safeTmCost,
+            finalCost = safeFinalCost,
             workDone = workDone,
             tmStatus = existing?.tmStatus ?: "Not Marked",
-            pickedUp = existing?.pickedUp ?: true,
-            pickedUpAt = existing?.pickedUpAt ?: System.currentTimeMillis()
+            pickedUp = isPickedUp,
+            pickedUpAt = if (isPickedUp) (existing?.pickedUpAt ?: System.currentTimeMillis()) else null
         )
-        chipLevelRepo.saveChipLevelInfo(info)
+        val savedInfo = chipLevelRepo.saveChipLevelInfo(info)
+        // Upload/enqueue the exact stamped record immediately so a subsequent updateJob() error cannot lose sync state.
+        jobRepository.uploadChipLevelInfo(savedInfo)
 
         val job = jobRepository.getJobById(jobId)
         if (
             job != null &&
-            finalCost > 0 &&
+            safeFinalCost > 0 &&
             (!job.finalCostManualOverride || clearManualOverride) &&
-            (job.finalCost != finalCost || (clearManualOverride && job.finalCostManualOverride))
+            (job.finalCost != safeFinalCost || (clearManualOverride && job.finalCostManualOverride))
         ) {
             manageJobUseCase.updateJob(
                 job.copy(
-                    finalCost = finalCost,
+                    finalCost = safeFinalCost,
                     finalCostManualOverride = false
                 )
             )
         }
 
-        jobRepository.uploadChipLevelInfo(info)
         jobRepository.insertEvent(
             JobEventEntity(
                 jobId = jobId,
                 eventType = "NOTE",
-                description = "TechMech Update: Cost set to ₹$tmCost / Notes added: $workDone"
+                description = "TechMech Update: Cost set to ₹$safeTmCost / Notes added: $workDone"
             )
         )
     }

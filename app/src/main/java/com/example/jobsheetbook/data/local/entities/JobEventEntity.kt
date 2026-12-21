@@ -44,14 +44,22 @@ data class JobEventEntity(
     }
 
     companion object {
-        fun fromMap(map: Map<String, Any?>): JobEventEntity {
+        fun fromMap(map: Map<String, Any?>, documentId: String? = null): JobEventEntity {
+            val eventId = (map["eventId"] as? String)?.takeIf { it.isNotBlank() }
+                ?: documentId?.takeIf { it.isNotBlank() }
+                ?: throw IllegalArgumentException("JobEvent missing eventId")
+            val jobId = (map["jobId"] as? Number)?.toLong() ?: 0L
+            if (jobId <= 0L) {
+                throw IllegalArgumentException("JobEvent $eventId has invalid jobId: $jobId")
+            }
             return JobEventEntity(
-                eventId = (map["eventId"] as? String) ?: java.util.UUID.randomUUID().toString(),
-                jobId = (map["jobId"] as? Number)?.toLong() ?: 0L,
-                timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                eventId = eventId,
+                jobId = jobId,
+                timestamp = (map["timestamp"] as? Number)?.toLong() ?: 0L,
                 eventType = (map["eventType"] as? String) ?: "",
                 description = (map["description"] as? String) ?: "",
-                lastModified = (map["lastModified"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                // Default missing lastModified to 0L so incomplete remote records never overwrite newer local data.
+                lastModified = (map["lastModified"] as? Number)?.toLong() ?: 0L,
                 isDeleted = (map["isDeleted"] as? Boolean) ?: false
             )
         }

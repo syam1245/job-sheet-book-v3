@@ -2,6 +2,11 @@ package com.example.jobsheetbook.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -86,29 +92,101 @@ fun DashboardScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val savedScroll = remember { viewModel.getSavedDashboardScrollState() }
+    var hasRestoredScroll by remember { mutableStateOf(savedScroll.firstVisibleItemIndex == 0 && savedScroll.firstVisibleItemScrollOffset == 0) }
+    val showScrollToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex >= 40 }
+    }
+
+    // Restore the last scrolled position once the expanded jobs are loaded into the list.
+    LaunchedEffect(currentJobs.size, searchQuery) {
+        if (!hasRestoredScroll && searchQuery.isBlank() && currentJobs.isNotEmpty()) {
+            val targetIndex = savedScroll.firstVisibleItemIndex
+            val totalItems = listState.layoutInfo.totalItemsCount
+            if (totalItems > targetIndex) {
+                listState.scrollToItem(targetIndex, savedScroll.firstVisibleItemScrollOffset)
+                hasRestoredScroll = true
+            }
+        }
+    }
+
+    // Persist scroll position whenever scrolling settles (only after initial restore).
+    LaunchedEffect(listState, searchQuery) {
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress
+            )
+        }.collect { (index, offset, isScrolling) ->
+            if (hasRestoredScroll && !isScrolling && searchQuery.isBlank()) {
+                viewModel.saveDashboardScrollState(index, offset)
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (hasRestoredScroll && searchQuery.isBlank()) {
+                viewModel.saveDashboardScrollState(
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset
+                )
+            }
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onNewJobClick,
-                containerColor = MaterialTheme.colorScheme.secondary,
-                contentColor = MaterialTheme.colorScheme.onSecondary,
-                shape = RoundedCornerShape(18.dp),
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
-                icon = {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                text = { Text("New job", fontWeight = FontWeight.SemiBold) }
-            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AnimatedVisibility(
+                    visible = showScrollToTop,
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut()
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(0)
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = CircleShape,
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = "Scroll to top"
+                        )
+                    }
+                }
+                ExtendedFloatingActionButton(
+                    onClick = onNewJobClick,
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                    shape = RoundedCornerShape(18.dp),
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                    icon = {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    text = { Text("New job", fontWeight = FontWeight.SemiBold) }
+                )
+            }
         }
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -348,7 +426,7 @@ private fun TopBarSection(onReportClick: () -> Unit = {}) {
                     fontSize = 24.sp,
                     letterSpacing = (-0.35).sp
                 ),
-                color = MaterialTheme.colorScheme.onSurface,
+                color = LocalSemanticTypography.current.jobId,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1078,7 +1156,7 @@ fun JobCard(
                     if (job.dueDate != null && !isFinished) {
                         val calDue = java.util.Calendar.getInstance().apply { timeInMillis = job.dueDate!!; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
                         val calToday = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
-                        val daysUntilDue = (calDue.timeInMillis - calToday.timeInMillis) / (24*60*60*1000L)
+                        val daysUntilDue = kotlin.math.round((calDue.timeInMillis - calToday.timeInMillis).toDouble() / (24 * 60 * 60 * 1000L)).toLong()
                         
                         val (badgeColor, badgeText) = when {
                             daysUntilDue < 0 -> MaterialTheme.colorScheme.error to "Overdue ${-daysUntilDue}d"
@@ -1114,7 +1192,8 @@ private fun getAgeBadgeText(createdAt: Long): String {
     val days = (diffMs / (1000 * 60 * 60 * 24)).toInt().coerceAtLeast(0)
     
     return when {
-        days <= 1 -> "Today"
+        days == 0 -> "Today"
+        days == 1 -> "1d"
         days in 2..29 -> "Age ${days}d"
         days in 30..89 -> "Age ${days / 7}w"
         else -> "90+d"

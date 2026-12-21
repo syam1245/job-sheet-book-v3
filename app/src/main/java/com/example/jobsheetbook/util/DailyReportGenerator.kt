@@ -1,7 +1,10 @@
 package com.example.jobsheetbook.util
 
 import com.example.jobsheetbook.data.local.dao.JobDao
+import com.example.jobsheetbook.data.local.dao.WorkDayDao
+import com.example.jobsheetbook.data.local.entities.WorkDayEntity
 import com.example.jobsheetbook.data.repository.ChipLevelRepository
+import com.example.jobsheetbook.domain.workday.WorkDayAnalyzer
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -135,7 +138,8 @@ class DailyReportGenerator {
         jobDao: JobDao,
         chipLevelRepo: ChipLevelRepository,
         startDate: Long,
-        endDate: Long
+        endDate: Long,
+        workDayDao: WorkDayDao? = null
     ): String {
         // DatePicker supplies UTC-midnight instants. Extract those selected calendar
         // dates in UTC, then build fresh local calendars for the database timestamps.
@@ -216,6 +220,20 @@ class DailyReportGenerator {
             sb.appendLine("────────────────────────")
             sb.appendLine("Total Jobs Delivered: ${deliveredJobs.size}")
             sb.appendLine("Total Revenue: ₹$totalRevenue")
+        }
+
+        if (workDayDao != null) {
+            val startKey = WorkDayAnalyzer.toDateKey(startOfRange)
+            val endKey = WorkDayAnalyzer.toDateKey(endOfRange)
+            val leaves = workDayDao.getWorkDaysInRange(startKey, endKey)
+                .filter { !it.isDeleted && it.status == WorkDayEntity.STATUS_ON_LEAVE }
+            if (leaves.isNotEmpty()) {
+                val leaveSummary = leaves.joinToString(", ") { entry ->
+                    val label = WorkDayAnalyzer.formatDisplayDate(entry.dateKey)
+                    if (entry.note.isNotBlank()) "$label (${entry.note})" else label
+                }
+                sb.appendLine("Leave Days (${leaves.size}): $leaveSummary")
+            }
         }
 
         return sb.toString().trimEnd()

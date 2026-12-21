@@ -27,7 +27,7 @@ import com.example.jobsheetbook.ui.navigation.Screen
 import com.example.jobsheetbook.ui.theme.*
 import dagger.hilt.android.AndroidEntryPoint
 
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            val themeMode by appPreferences.themeMode.collectAsState()
+            val themeMode by appPreferences.themeMode.collectAsStateWithLifecycle()
             val isDarkTheme = when (themeMode) {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
@@ -112,15 +112,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent?) {
         val jobId = intent?.getLongExtra("navigate_to_job", -1L) ?: -1L
-        if (jobId != -1L) {
+        if (jobId > 0L) {
             _pendingNavigation.value = jobId
-            intent?.removeExtra("navigate_to_job")
         }
+        intent?.removeExtra("navigate_to_job")
     }
     
     fun clearPendingNavigation() {
@@ -135,12 +136,16 @@ private fun MainScreen(isDarkTheme: Boolean, activity: MainActivity) {
     val currentRoute = navBackStackEntry?.destination?.route
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val isDebuggable = remember(context) {
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
     LaunchedEffect(Unit) {
         activity.requestNotificationPermission()
     }
 
     var crashLogToShow by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isDebuggable) {
+        if (!isDebuggable) return@LaunchedEffect
         val recentTrace = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val prefs = context.getSharedPreferences("crash_prefs", android.content.Context.MODE_PRIVATE)
             val trace = prefs.getString("last_crash_trace", null)
@@ -186,18 +191,20 @@ private fun MainScreen(isDarkTheme: Boolean, activity: MainActivity) {
         )
     }
 
-    val pendingNav by activity.pendingNavigation.collectAsState()
+    val pendingNav by activity.pendingNavigation.collectAsStateWithLifecycle()
     LaunchedEffect(pendingNav, navBackStackEntry) {
         if (pendingNav != null && navBackStackEntry != null) {
             pendingNav?.let {
-                navController.navigate(Screen.Preview.createRoute(it))
+                navController.navigate(Screen.Preview.createRoute(it)) {
+                    launchSingleTop = true
+                }
             }
             activity.clearPendingNavigation()
         }
     }
 
     // Routes where bottom nav should be visible
-    val bottomNavRoutes = BottomNavItem.entries.map { it.route }
+    val bottomNavRoutes = remember { BottomNavItem.entries.map { it.route } }
 
     val showBottomBar = currentRoute in bottomNavRoutes
 

@@ -1,16 +1,20 @@
 package com.example.jobsheetbook.data.sync
 
 import android.util.Log
+import com.example.jobsheetbook.data.local.dao.ComponentRateDao
 import com.example.jobsheetbook.data.local.dao.CustomerDao
 import com.example.jobsheetbook.data.local.dao.JobDao
 import com.example.jobsheetbook.data.local.dao.JobDeletionDao
 import com.example.jobsheetbook.data.local.dao.JobEventDao
 import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
+import com.example.jobsheetbook.data.local.dao.WorkDayDao
+import com.example.jobsheetbook.data.local.entities.ComponentRateEntity
 import com.example.jobsheetbook.data.local.entities.CustomerEntity
 import com.example.jobsheetbook.data.local.entities.JobDeletionEntity
 import com.example.jobsheetbook.data.local.entities.JobEntity
 import com.example.jobsheetbook.data.local.entities.JobEventEntity
 import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
+import com.example.jobsheetbook.data.local.entities.WorkDayEntity
 import com.example.jobsheetbook.data.repository.ChipLevelInfo
 import com.example.jobsheetbook.data.repository.ChipLevelRepository
 import com.example.jobsheetbook.data.repository.PartsOrderRepository
@@ -38,6 +42,9 @@ data class SyncResult(
     val jobsUploadedToCloud: Int = 0,
     val customersSynced: Int = 0,
     val chipLevelSynced: Int = 0,
+    val eventsSynced: Int = 0,
+    val ratesSynced: Int = 0,
+    val workDaysSynced: Int = 0,
     val skippedRecords: Int = 0,
     val message: String = "",
     val timestamp: Long = System.currentTimeMillis()
@@ -46,10 +53,13 @@ data class SyncResult(
 @Singleton
 class FirestoreSyncManager @Inject constructor(
     private val firestore: FirebaseFirestore,
+    private val authManager: FirebaseAuthManager,
     private val jobDao: JobDao,
     private val jobDeletionDao: JobDeletionDao,
     private val customerDao: CustomerDao,
     private val jobEventDao: JobEventDao,
+    private val componentRateDao: ComponentRateDao,
+    private val workDayDao: WorkDayDao,
     private val syncOutboxDao: SyncOutboxDao,
     private val syncPreferences: SyncPreferences,
     private val chipLevelRepo: ChipLevelRepository,
@@ -98,7 +108,11 @@ class FirestoreSyncManager @Inject constructor(
     private data class PushStats(
         val jobsUploaded: Int = 0,
         val customersUploaded: Int = 0,
-        val chipsUploaded: Int = 0
+        val chipsUploaded: Int = 0,
+        val eventsUploaded: Int = 0,
+        val ratesUploaded: Int = 0,
+        val workDaysUploaded: Int = 0,
+        val failedItems: Int = 0
     )
 
     /**
@@ -107,13 +121,18 @@ class FirestoreSyncManager @Inject constructor(
     suspend fun pushPendingChanges(): SyncResult = syncMutex.withLock {
         withContext(Dispatchers.IO) {
             try {
+                authManager.ensureSignedIn()
                 val stats = pushPendingChangesInternal()
+                val ok = stats.failedItems == 0
                 SyncResult(
-                    success = true,
+                    success = ok,
                     jobsUploadedToCloud = stats.jobsUploaded,
                     customersSynced = stats.customersUploaded,
                     chipLevelSynced = stats.chipsUploaded,
-                    message = "Pending local changes pushed."
+                    eventsSynced = stats.eventsUploaded,
+                    ratesSynced = stats.ratesUploaded,
+                    workDaysSynced = stats.workDaysUploaded,
+                    message = if (ok) "Pending local changes pushed." else "${stats.failedItems} queued item(s) failed to push and will be retried."
                 )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -138,67 +157,96 @@ class FirestoreSyncManager @Inject constructor(
         var jobsUploaded = 0
         var customersUploaded = 0
         var chipsUploaded = 0
+        var eventsUploaded = 0
+        var ratesUploaded = 0
+        var workDaysUploaded = 0
+        var failedItems = 0
 
         for (item in ordered) {
-            when (item.entityType) {
-                SyncOutboxEntity.TYPE_JOB_PERM_DELETE -> {
-                    val jobId = item.entityId.toLongOrNull()
-                    if (jobId != null) {
-                        deleteJobPermanentlyFromCloud(jobId, item.updatedAt)
-                    } else {
-                        syncOutboxDao.deleteByKey(item.outboxKey)
+            try {
+                when (item.entityType) {
+                    SyncOutboxEntity.TYPE_JOB_PERM_DELETE -> {
+                        val jobId = item.entityId.toLongOrNull()
+                        if (jobId != null) {
+                            deleteJobPermanentlyFromCloud(jobId, item.updatedAt)
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
                     }
-                }
-                SyncOutboxEntity.TYPE_JOB -> {
-                    val jobId = item.entityId.toLongOrNull()
-                    val job = if (jobId != null) jobDao.getJobByIdIncludingDeleted(jobId) else null
-                    if (job != null) {
-                        uploadJob(job)
-                        jobsUploaded++
-                    } else {
-                        syncOutboxDao.deleteByKey(item.outboxKey)
+                    SyncOutboxEntity.TYPE_JOB -> {
+                        val jobId = item.entityId.toLongOrNull()
+                        val job = if (jobId != null) jobDao.getJobByIdIncludingDeleted(jobId) else null
+                        if (job != null) {
+                            uploadJob(job)
+                            jobsUploaded++
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
                     }
-                }
-                SyncOutboxEntity.TYPE_CUSTOMER -> {
-                    val customer = customerDao.getCustomerByPhoneIncludingDeleted(item.entityId)
-                    if (customer != null) {
-                        uploadCustomer(customer)
-                        customersUploaded++
-                    } else {
-                        syncOutboxDao.deleteByKey(item.outboxKey)
+                    SyncOutboxEntity.TYPE_CUSTOMER -> {
+                        val customer = customerDao.getCustomerByPhoneIncludingDeleted(item.entityId)
+                        if (customer != null) {
+                            uploadCustomer(customer)
+                            customersUploaded++
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
                     }
-                }
-                SyncOutboxEntity.TYPE_EVENT -> {
-                    val event = jobEventDao.getEventById(item.entityId)
-                    if (event != null) {
-                        uploadEvent(event)
-                    } else {
-                        syncOutboxDao.deleteByKey(item.outboxKey)
+                    SyncOutboxEntity.TYPE_EVENT -> {
+                        val event = jobEventDao.getEventById(item.entityId)
+                        if (event != null) {
+                            uploadEvent(event)
+                            eventsUploaded++
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
                     }
-                }
-                SyncOutboxEntity.TYPE_CHIP -> {
-                    val jobId = item.entityId.toLongOrNull()
-                    val info = if (jobId != null) chipLevelRepo.getChipLevelInfo(jobId) else null
-                    if (info != null) {
-                        uploadChipLevel(info)
-                        chipsUploaded++
-                    } else {
-                        syncOutboxDao.deleteByKey(item.outboxKey)
+                    SyncOutboxEntity.TYPE_CHIP -> {
+                        val jobId = item.entityId.toLongOrNull()
+                        val info = if (jobId != null) chipLevelRepo.getChipLevelInfo(jobId) else null
+                        if (info != null) {
+                            uploadChipLevel(info)
+                            chipsUploaded++
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
                     }
-                }
-                SyncOutboxEntity.TYPE_CHIP_DELETE -> {
-                    val jobId = item.entityId.toLongOrNull()
-                    if (jobId != null) {
-                        deleteChipLevel(jobId)
-                        chipsUploaded++
-                    } else {
-                        syncOutboxDao.deleteByKey(item.outboxKey)
+                    SyncOutboxEntity.TYPE_CHIP_DELETE -> {
+                        val jobId = item.entityId.toLongOrNull()
+                        if (jobId != null) {
+                            deleteChipLevel(jobId, enqueueOutbox = false)
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
                     }
+                    SyncOutboxEntity.TYPE_RATE -> {
+                        val rate = componentRateDao.getRateById(item.entityId)
+                        if (rate != null) {
+                            uploadRate(rate)
+                            ratesUploaded++
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
+                    }
+                    SyncOutboxEntity.TYPE_WORK_DAY -> {
+                        val workDay = workDayDao.getWorkDayByDateKey(item.entityId)
+                        if (workDay != null) {
+                            uploadWorkDay(workDay)
+                            workDaysUploaded++
+                        } else {
+                            syncOutboxDao.deleteByKey(item.outboxKey)
+                        }
+                    }
+                    else -> syncOutboxDao.deleteByKey(item.outboxKey)
                 }
-                else -> syncOutboxDao.deleteByKey(item.outboxKey)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedItems++
+                Log.e(TAG, "Outbox push failed for ${item.outboxKey}; continuing queue", e)
             }
         }
-        return PushStats(jobsUploaded, customersUploaded, chipsUploaded)
+        return PushStats(jobsUploaded, customersUploaded, chipsUploaded, eventsUploaded, ratesUploaded, workDaysUploaded, failedItems)
     }
 
     /**
@@ -209,10 +257,27 @@ class FirestoreSyncManager @Inject constructor(
         val localTombstones = jobDeletionDao.getAll().associateBy { it.jobId }
         val cursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_DELETIONS)
         val remoteSnapshot = queryWithCursor(firestore.collection("job_deletions"), cursor).get().await()
-        val remoteTombstones = remoteSnapshot.documents.mapNotNull { document ->
-            val data = document.data ?: emptyMap()
-            JobDeletionEntity.fromMap(data, document.id)
-        }.associateBy { it.jobId }
+        val remoteTombstones = mutableMapOf<Long, JobDeletionEntity>()
+        var parseFailures = 0
+        var earliestFailedTs: Timestamp? = null
+        for (document in remoteSnapshot.documents) {
+            try {
+                val data = document.data ?: continue
+                val tombstone = JobDeletionEntity.fromMap(data, document.id)
+                if (tombstone != null) {
+                    remoteTombstones[tombstone.jobId] = tombstone
+                } else {
+                    parseFailures++
+                    earliestFailedTs = minTimestamp(earliestFailedTs, document.getTimestamp(FIELD_CLOUD_UPDATED_AT))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                parseFailures++
+                earliestFailedTs = minTimestamp(earliestFailedTs, document.getTimestamp(FIELD_CLOUD_UPDATED_AT))
+                Log.e(TAG, "Error parsing remote tombstone: ${document.id}", e)
+            }
+        }
 
         val merged = (localTombstones.keys + remoteTombstones.keys).associateWith { jobId ->
             val local = localTombstones[jobId]
@@ -274,7 +339,13 @@ class FirestoreSyncManager @Inject constructor(
             localPartsIds.forEach(partsOrderRepo::clearState)
         }
 
-        advanceCursor(SyncPreferences.COLLECTION_DELETIONS, cursor, remoteSnapshot.documents)
+        advanceCursor(
+            collection = SyncPreferences.COLLECTION_DELETIONS,
+            previousCursor = cursor,
+            docs = remoteSnapshot.documents,
+            hasParseFailure = parseFailures > 0,
+            earliestFailedTimestamp = earliestFailedTs
+        )
         return merged.keys
     }
 
@@ -301,12 +372,20 @@ class FirestoreSyncManager @Inject constructor(
     private suspend fun removeLegacyCloudPasswords(
         documents: List<com.google.firebase.firestore.DocumentReference>
     ) {
+        if (documents.isEmpty()) return
         documents.chunked(450).forEach { chunk ->
-            val batch = firestore.batch()
-            chunk.forEach { document ->
-                batch.update(document, "devicePassword", FieldValue.delete())
+            try {
+                val batch = firestore.batch()
+                chunk.forEach { document ->
+                    batch.update(document, "devicePassword", FieldValue.delete())
+                }
+                batch.commit().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Ignore NOT_FOUND if a document was deleted between query and batch commit.
+                Log.w(TAG, "Legacy password cleanup batch partially skipped", e)
             }
-            batch.commit().await()
         }
     }
 
@@ -319,6 +398,7 @@ class FirestoreSyncManager @Inject constructor(
     suspend fun performFullManualSync(forceFullSync: Boolean = false): SyncResult = syncMutex.withLock {
         withContext(Dispatchers.IO) {
         try {
+            authManager.ensureSignedIn()
             if (forceFullSync) {
                 syncPreferences.clearAllCursors()
             }
@@ -331,6 +411,9 @@ class FirestoreSyncManager @Inject constructor(
             var jobsUploadedToCloud = pushStats.jobsUploaded
             var customersSynced = pushStats.customersUploaded
             var chipLevelSynced = pushStats.chipsUploaded
+            var eventsSynced = pushStats.eventsUploaded
+            var ratesSynced = pushStats.ratesUploaded
+            var workDaysSynced = pushStats.workDaysUploaded
 
             // 1. Sync Jobs
             val jobsCursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_JOBS)
@@ -578,7 +661,7 @@ class FirestoreSyncManager @Inject constructor(
                 for (doc in remoteEventsSnap.documents) {
                     val data = doc.data ?: continue
                     try {
-                        val remoteEvent = JobEventEntity.fromMap(data)
+                        val remoteEvent = JobEventEntity.fromMap(data, doc.id)
                         if (remoteEvent.jobId in permanentlyDeletedIds || remoteEvent.jobId in latestDeletedIdsForEvents) {
                             deletedRemoteEvents.add(doc.reference)
                             continue
@@ -591,6 +674,18 @@ class FirestoreSyncManager @Inject constructor(
                             remoteRefByEventId[remoteEvent.eventId]?.let { deletedRemoteEvents.add(it) }
                             remoteEventsMap[remoteEvent.eventId] = remoteEvent
                             remoteRefByEventId[remoteEvent.eventId] = doc.reference
+                        } else if (remoteEvent.lastModified == existing.lastModified) {
+                            // Prefer the copy under the job's current customer phone subcollection on ties.
+                            val jobPhone = jobDao.getJobByIdIncludingDeleted(remoteEvent.jobId)
+                                ?.customerPhone?.takeIf { it.isNotBlank() } ?: "orphans"
+                            val currentParent = doc.reference.parent?.parent?.id
+                            if (currentParent == jobPhone) {
+                                remoteRefByEventId[remoteEvent.eventId]?.let { deletedRemoteEvents.add(it) }
+                                remoteEventsMap[remoteEvent.eventId] = remoteEvent
+                                remoteRefByEventId[remoteEvent.eventId] = doc.reference
+                            } else {
+                                deletedRemoteEvents.add(doc.reference)
+                            }
                         } else {
                             deletedRemoteEvents.add(doc.reference)
                         }
@@ -642,8 +737,157 @@ class FirestoreSyncManager @Inject constructor(
                 Log.w(TAG, "Event sync skipped (index may not be ready or network offline)", e)
             }
 
-            val totalParseFailures = jobsParseFailures + customersParseFailures + chipParseFailures + eventsParseFailures
-            val hasPartialFailure = totalParseFailures > 0 || failedCollections.isNotEmpty()
+            // 5. Sync Rate Book (component_rates)
+            var ratesParseFailures = 0
+            try {
+                val ratesCursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_RATES)
+                val remoteRatesSnap = queryWithCursor(firestore.collection("component_rates"), ratesCursor).get().await()
+                val remoteRatesMap = mutableMapOf<String, ComponentRateEntity>()
+                var earliestFailedRateTs: Timestamp? = null
+                for (doc in remoteRatesSnap.documents) {
+                    val data = doc.data ?: continue
+                    try {
+                        val remoteRate = ComponentRateEntity.fromMap(data, doc.id)
+                        remoteRatesMap[remoteRate.id] = remoteRate
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ratesParseFailures++
+                        earliestFailedRateTs = minTimestamp(earliestFailedRateTs, doc.getTimestamp(FIELD_CLOUD_UPDATED_AT))
+                        Log.e(TAG, "Error parsing remote component rate: ${doc.id}", e)
+                    }
+                }
+
+                val ratesToInsert = mutableListOf<ComponentRateEntity>()
+                if (ratesCursor == null) {
+                    val localRatesList = componentRateDao.getAllRatesList()
+                    val localRatesMap = localRatesList.associateBy { it.id }
+                    for ((id, remoteRate) in remoteRatesMap) {
+                        val localRate = localRatesMap[id]
+                        if (localRate == null || remoteRate.updatedAt > localRate.updatedAt) {
+                            ratesToInsert.add(remoteRate)
+                            ratesSynced++
+                        } else if (localRate.updatedAt > remoteRate.updatedAt) {
+                            uploadRate(localRate)
+                            ratesSynced++
+                        }
+                    }
+                    for (localRate in localRatesList) {
+                        if (!remoteRatesMap.containsKey(localRate.id)) {
+                            uploadRate(localRate)
+                            ratesSynced++
+                        }
+                    }
+                } else {
+                    for ((id, remoteRate) in remoteRatesMap) {
+                        val localRate = componentRateDao.getRateById(id)
+                        if (localRate == null || remoteRate.updatedAt > localRate.updatedAt) {
+                            ratesToInsert.add(remoteRate)
+                            ratesSynced++
+                        } else if (localRate.updatedAt > remoteRate.updatedAt) {
+                            uploadRate(localRate)
+                            ratesSynced++
+                        }
+                    }
+                }
+                if (ratesToInsert.isNotEmpty()) {
+                    componentRateDao.upsertRates(ratesToInsert)
+                }
+                advanceCursor(
+                    collection = SyncPreferences.COLLECTION_RATES,
+                    previousCursor = ratesCursor,
+                    docs = remoteRatesSnap.documents,
+                    hasParseFailure = ratesParseFailures > 0,
+                    earliestFailedTimestamp = earliestFailedRateTs
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                failedCollections.add("rate-book")
+                Log.w(TAG, "Rate book sync warning", e)
+            }
+
+            // 6. Sync Work Days (work_days)
+            var workDaysParseFailures = 0
+            try {
+                val workDaysCursor = if (forceFullSync) null else syncPreferences.getCursor(SyncPreferences.COLLECTION_WORK_DAYS)
+                val remoteWorkDaysSnap = queryWithCursor(firestore.collection("work_days"), workDaysCursor).get().await()
+                val remoteWorkDaysMap = mutableMapOf<String, WorkDayEntity>()
+                var earliestFailedWorkDayTs: Timestamp? = null
+                for (doc in remoteWorkDaysSnap.documents) {
+                    val data = doc.data ?: continue
+                    try {
+                        val remoteWorkDay = WorkDayEntity.fromMap(data, doc.id)
+                        remoteWorkDaysMap[remoteWorkDay.dateKey] = remoteWorkDay
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        workDaysParseFailures++
+                        earliestFailedWorkDayTs = minTimestamp(earliestFailedWorkDayTs, doc.getTimestamp(FIELD_CLOUD_UPDATED_AT))
+                        Log.e(TAG, "Error parsing remote work day: ${doc.id}", e)
+                    }
+                }
+
+                val workDaysToInsert = mutableListOf<WorkDayEntity>()
+                if (workDaysCursor == null) {
+                    val localWorkDaysList = workDayDao.getAllWorkDaysList()
+                    val localWorkDaysMap = localWorkDaysList.associateBy { it.dateKey }
+                    for ((dateKey, remoteWorkDay) in remoteWorkDaysMap) {
+                        val localWorkDay = localWorkDaysMap[dateKey]
+                        if (localWorkDay == null || remoteWorkDay.updatedAt > localWorkDay.updatedAt) {
+                            workDaysToInsert.add(remoteWorkDay)
+                            workDaysSynced++
+                        } else if (localWorkDay.updatedAt > remoteWorkDay.updatedAt) {
+                            uploadWorkDay(localWorkDay)
+                            workDaysSynced++
+                        }
+                    }
+                    for (localWorkDay in localWorkDaysList) {
+                        if (!remoteWorkDaysMap.containsKey(localWorkDay.dateKey)) {
+                            uploadWorkDay(localWorkDay)
+                            workDaysSynced++
+                        }
+                    }
+                } else {
+                    for ((dateKey, remoteWorkDay) in remoteWorkDaysMap) {
+                        val localWorkDay = workDayDao.getWorkDayByDateKey(dateKey)
+                        if (localWorkDay == null || remoteWorkDay.updatedAt > localWorkDay.updatedAt) {
+                            workDaysToInsert.add(remoteWorkDay)
+                            workDaysSynced++
+                        } else if (localWorkDay.updatedAt > remoteWorkDay.updatedAt) {
+                            uploadWorkDay(localWorkDay)
+                            workDaysSynced++
+                        }
+                    }
+                }
+                if (workDaysToInsert.isNotEmpty()) {
+                    workDayDao.upsertWorkDays(workDaysToInsert)
+                }
+                advanceCursor(
+                    collection = SyncPreferences.COLLECTION_WORK_DAYS,
+                    previousCursor = workDaysCursor,
+                    docs = remoteWorkDaysSnap.documents,
+                    hasParseFailure = workDaysParseFailures > 0,
+                    earliestFailedTimestamp = earliestFailedWorkDayTs
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                failedCollections.add("work-days")
+                Log.w(TAG, "Work days sync warning", e)
+            }
+
+            val totalParseFailures = jobsParseFailures + customersParseFailures + chipParseFailures + eventsParseFailures + ratesParseFailures + workDaysParseFailures
+            val hasPartialFailure = totalParseFailures > 0 || failedCollections.isNotEmpty() || pushStats.failedItems > 0
+
+            // Ensure this device has an exclusive cloud-reserved jobId block so offline creations never collide.
+            if (syncPreferences.getReservedJobIdBlock() == null) {
+                try {
+                    reserveJobIdBlockInternal(jobDao.peekNextJobId(), JOB_ID_BLOCK_SIZE)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Job ID block reservation deferred until next online sync", e)
+                }
+            }
             val syncCompletedAt = System.currentTimeMillis()
             if (!hasPartialFailure) {
                 _lastSyncTime.value = syncCompletedAt
@@ -656,6 +900,8 @@ class FirestoreSyncManager @Inject constructor(
                     "Sync incomplete: $totalParseFailures invalid record(s) skipped; failed collections: ${failedCollections.joinToString(", ")}."
                 totalParseFailures > 0 ->
                     "Sync completed with $totalParseFailures invalid remote record(s) skipped."
+                pushStats.failedItems > 0 && failedCollections.isEmpty() ->
+                    "Sync incomplete: ${pushStats.failedItems} queued upload(s) failed."
                 else ->
                     "Sync incomplete: failed collections: ${failedCollections.joinToString(", ")}."
             }
@@ -666,6 +912,9 @@ class FirestoreSyncManager @Inject constructor(
                 jobsUploadedToCloud = jobsUploadedToCloud,
                 customersSynced = customersSynced,
                 chipLevelSynced = chipLevelSynced,
+                eventsSynced = eventsSynced,
+                ratesSynced = ratesSynced,
+                workDaysSynced = workDaysSynced,
                 skippedRecords = totalParseFailures,
                 message = statusMessage,
                 timestamp = syncCompletedAt
@@ -684,6 +933,7 @@ class FirestoreSyncManager @Inject constructor(
     suspend fun wipeCloudData() = syncMutex.withLock {
         withContext(Dispatchers.IO) {
             try {
+                authManager.ensureSignedIn()
                 // Delete Jobs
                 val jobs = firestore.collection("jobs").get().await()
                 deleteCloudDocuments(jobs.documents.map { it.reference })
@@ -704,13 +954,49 @@ class FirestoreSyncManager @Inject constructor(
                 val deletions = firestore.collection("job_deletions").get().await()
                 deleteCloudDocuments(deletions.documents.map { it.reference })
 
+                // Delete Rate Book entries
+                val rates = firestore.collection("component_rates").get().await()
+                deleteCloudDocuments(rates.documents.map { it.reference })
+
+                // Delete Work Days entries
+                val workDays = firestore.collection("work_days").get().await()
+                deleteCloudDocuments(workDays.documents.map { it.reference })
+
                 syncPreferences.clearAllCursors()
                 syncOutboxDao.clearAll()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to wipe cloud data", e)
                 throw e
             }
         }
+    }
+
+    /**
+     * Conditionally writes [payload] to [docRef] inside a Firestore transaction only when
+     * the remote document does not already carry a strictly newer [timestampField].
+     * Returns true if written, false if skipped because cloud data is newer.
+     */
+    private suspend fun writeIfNotOlder(
+        docRef: com.google.firebase.firestore.DocumentReference,
+        timestampField: String,
+        localTimestamp: Long,
+        payload: Map<String, Any?>
+    ): Boolean {
+        return firestore.runTransaction { tx ->
+            val snapshot = tx.get(docRef)
+            val remoteTs = if (snapshot.exists()) {
+                (snapshot.get(timestampField) as? Number)?.toLong() ?: Long.MIN_VALUE
+            } else {
+                Long.MIN_VALUE
+            }
+            if (remoteTs > localTimestamp) {
+                return@runTransaction false
+            }
+            tx.set(docRef, payload, SetOptions.merge())
+            true
+        }.await()
     }
 
     suspend fun uploadJob(job: JobEntity) {
@@ -722,14 +1008,22 @@ class FirestoreSyncManager @Inject constructor(
             return
         }
         try {
-            firestore.collection("jobs").document(job.jobId.toString())
-                .set(
-                    job.toMap() +
-                        ("devicePassword" to FieldValue.delete()) +
-                        (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp()),
-                    SetOptions.merge()
-                ).await()
+            authManager.ensureSignedIn()
+            val docRef = firestore.collection("jobs").document(job.jobId.toString())
+            val wrote = writeIfNotOlder(
+                docRef = docRef,
+                timestampField = "lastModified",
+                localTimestamp = job.lastModified,
+                payload = job.toMap() +
+                    ("devicePassword" to FieldValue.delete()) +
+                    (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp())
+            )
+            if (!wrote) {
+                Log.d(TAG, "Skipped stale upload for job ${job.jobId}; cloud version is newer")
+            }
             syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.jobKey(job.jobId), job.lastModified)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Upload Job Fail", e)
             throw e
@@ -739,12 +1033,20 @@ class FirestoreSyncManager @Inject constructor(
     suspend fun uploadCustomer(customer: CustomerEntity) {
         if (customer.phoneNumber.isBlank()) return
         try {
-            firestore.collection("customers").document(customer.phoneNumber)
-                .set(
-                    customer.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp()),
-                    SetOptions.merge()
-                ).await()
+            authManager.ensureSignedIn()
+            val docRef = firestore.collection("customers").document(customer.phoneNumber)
+            val wrote = writeIfNotOlder(
+                docRef = docRef,
+                timestampField = "lastModified",
+                localTimestamp = customer.lastModified,
+                payload = customer.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp())
+            )
+            if (!wrote) {
+                Log.d(TAG, "Skipped stale upload for customer ${customer.phoneNumber}; cloud version is newer")
+            }
             syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.customerKey(customer.phoneNumber), customer.lastModified)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Upload Customer Fail", e)
             throw e
@@ -761,6 +1063,7 @@ class FirestoreSyncManager @Inject constructor(
         if (oldDocId == newDocId || events.isEmpty()) return
         withContext(Dispatchers.IO) {
             try {
+                authManager.ensureSignedIn()
                 events.chunked(200).forEach { chunk ->
                     val batch = firestore.batch()
                     chunk.forEach { event ->
@@ -795,17 +1098,22 @@ class FirestoreSyncManager @Inject constructor(
                 return@withContext
             }
             try {
+                authManager.ensureSignedIn()
                 // Include soft-deleted jobs so event tombstones stay in the same
                 // customer subcollection as their original cloud records.
                 val job = jobDao.getJobByIdIncludingDeleted(event.jobId)
                 val customerPhone = job?.customerPhone?.takeIf { it.isNotBlank() } ?: "orphans"
-                firestore.collection("customers").document(customerPhone)
+                val docRef = firestore.collection("customers").document(customerPhone)
                     .collection("job_events").document(event.eventId)
-                    .set(
-                        event.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp()),
-                        SetOptions.merge()
-                    ).await()
+                writeIfNotOlder(
+                    docRef = docRef,
+                    timestampField = "lastModified",
+                    localTimestamp = event.lastModified,
+                    payload = event.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp())
+                )
                 syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.eventKey(event.eventId), event.lastModified)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Upload Event Fail", e)
                 throw e
@@ -819,29 +1127,77 @@ class FirestoreSyncManager @Inject constructor(
             return
         }
         try {
-            firestore.collection("chiplevel_tracker").document(info.jobId.toString())
-                .set(
-                    info.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp()),
-                    SetOptions.merge()
-                ).await()
+            authManager.ensureSignedIn()
+            val docRef = firestore.collection("chiplevel_tracker").document(info.jobId.toString())
+            writeIfNotOlder(
+                docRef = docRef,
+                timestampField = "lastSyncUpdate",
+                localTimestamp = info.lastSyncUpdate,
+                payload = info.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp())
+            )
             syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.chipKey(info.jobId), info.lastSyncUpdate)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Upload ChipLevel Fail", e)
             throw e
         }
     }
 
-    suspend fun deleteChipLevel(jobId: Long) {
-        val now = System.currentTimeMillis()
-        syncOutboxDao.upsert(
-            SyncOutboxEntity(
-                outboxKey = SyncOutboxEntity.chipDeleteKey(jobId),
-                entityType = SyncOutboxEntity.TYPE_CHIP_DELETE,
-                entityId = jobId.toString(),
-                updatedAt = now
-            )
-        )
+    suspend fun uploadRate(rate: ComponentRateEntity) {
+        if (rate.id.isBlank()) return
         try {
+            authManager.ensureSignedIn()
+            val docRef = firestore.collection("component_rates").document(rate.id)
+            writeIfNotOlder(
+                docRef = docRef,
+                timestampField = "updatedAt",
+                localTimestamp = rate.updatedAt,
+                payload = rate.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp())
+            )
+            syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.rateKey(rate.id), rate.updatedAt)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Upload Rate Fail", e)
+            throw e
+        }
+    }
+
+    suspend fun uploadWorkDay(workDay: WorkDayEntity) {
+        if (workDay.dateKey.isBlank()) return
+        try {
+            authManager.ensureSignedIn()
+            val docRef = firestore.collection("work_days").document(workDay.dateKey)
+            writeIfNotOlder(
+                docRef = docRef,
+                timestampField = "updatedAt",
+                localTimestamp = workDay.updatedAt,
+                payload = workDay.toMap() + (FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp())
+            )
+            syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.workDayKey(workDay.dateKey), workDay.updatedAt)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Upload WorkDay Fail", e)
+            throw e
+        }
+    }
+
+    suspend fun deleteChipLevel(jobId: Long, enqueueOutbox: Boolean = true) {
+        val now = System.currentTimeMillis()
+        if (enqueueOutbox) {
+            syncOutboxDao.upsert(
+                SyncOutboxEntity(
+                    outboxKey = SyncOutboxEntity.chipDeleteKey(jobId),
+                    entityType = SyncOutboxEntity.TYPE_CHIP_DELETE,
+                    entityId = jobId.toString(),
+                    updatedAt = now
+                )
+            )
+        }
+        try {
+            authManager.ensureSignedIn()
             // Soft-delete: set isDeleted=true so other devices see the tombstone on next sync
             // and skip the record, instead of re-inserting it from their local copy.
             firestore.collection("chiplevel_tracker").document(jobId.toString())
@@ -863,6 +1219,7 @@ class FirestoreSyncManager @Inject constructor(
 
     suspend fun deleteJobPermanentlyFromCloud(jobId: Long, deletedAt: Long) {
         try {
+            authManager.ensureSignedIn()
             // Events live in customer subcollections, so deleting the job document does
             // not remove them. Try to remove the history, but do not let collection-group
             // query permissions/index availability block deletion of the job itself.
@@ -906,9 +1263,50 @@ class FirestoreSyncManager @Inject constructor(
             msg.contains("requires an index", ignoreCase = true)
     }
 
+    /**
+     * Atomically reserves an exclusive [blockSize]-wide jobId range from Firestore so offline
+     * job creation across multiple devices can never allocate overlapping integer IDs.
+     */
+    suspend fun reserveJobIdBlock(
+        localMinNextId: Long,
+        blockSize: Long = JOB_ID_BLOCK_SIZE
+    ): Pair<Long, Long> = withContext(Dispatchers.IO) {
+        authManager.ensureSignedIn()
+        reserveJobIdBlockInternal(localMinNextId, blockSize)
+    }
+
+    private suspend fun reserveJobIdBlockInternal(
+        localMinNextId: Long,
+        blockSize: Long
+    ): Pair<Long, Long> {
+        val counterRef = firestore.collection("metadata").document("job_id_counter")
+        val block = firestore.runTransaction { tx ->
+            val snapshot = tx.get(counterRef)
+            val remoteNext = (snapshot.get("nextBlockStart") as? Number)?.toLong() ?: 0L
+            val blockStart = maxOf(
+                remoteNext,
+                localMinNextId,
+                com.example.jobsheetbook.data.local.entities.JobIdSequenceEntity.FIRST_JOB_ID
+            )
+            val blockEnd = blockStart + blockSize - 1L
+            tx.set(
+                counterRef,
+                mapOf(
+                    "nextBlockStart" to (blockEnd + 1L),
+                    FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            )
+            blockStart to blockEnd
+        }.await()
+        syncPreferences.setReservedJobIdBlock(block.first, block.second)
+        Log.d(TAG, "Reserved jobId block [${block.first}, ${block.second}]")
+        return block
+    }
+
     companion object {
         private const val FIELD_CLOUD_UPDATED_AT = "cloudUpdatedAt"
         private const val CURSOR_OVERLAP_SECONDS = 5L
-        private const val INITIAL_CURSOR_SAFETY_MARGIN_SECONDS = 300L
+        const val JOB_ID_BLOCK_SIZE = 1000L
     }
 }

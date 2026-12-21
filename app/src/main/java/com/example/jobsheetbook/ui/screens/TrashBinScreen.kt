@@ -1,5 +1,7 @@
 package com.example.jobsheetbook.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -64,7 +66,7 @@ fun TrashBinScreen(
     var query by remember { mutableStateOf("") }
     var jobToDeletePermanently by remember { mutableStateOf<Job?>(null) }
     val deletedJobsFlow = remember(query) { viewModel.getDeletedJobs(query) }
-    val deletedJobs by deletedJobsFlow.collectAsState(initial = emptyList())
+    val deletedJobs by deletedJobsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -160,6 +162,7 @@ fun TrashBinScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
+                val restoringIds = remember { androidx.compose.runtime.mutableStateMapOf<Long, Boolean>() }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -168,7 +171,10 @@ fun TrashBinScreen(
                         DeletedJobCard(
                             job = job,
                             onRestore = {
+                                if (restoringIds[job.jobId] == true) return@DeletedJobCard
+                                restoringIds[job.jobId] = true
                                 viewModel.restoreDeletedJob(job.jobId) { restored ->
+                                    restoringIds.remove(job.jobId)
                                     scope.launch {
                                         snackbarHostState.showSnackbar(
                                             if (restored) "${job.displayId} restored" else "This job could not be restored"
@@ -228,11 +234,16 @@ private fun DeletedJobCard(
                     onClick = onDeletePermanently,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
+                        contentColor = com.example.jobsheetbook.ui.theme.RubyRed
                     ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = com.example.jobsheetbook.ui.theme.RubyRed,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.size(6.dp))
                     Text(stringResource(R.string.action_delete_permanently))
                 }

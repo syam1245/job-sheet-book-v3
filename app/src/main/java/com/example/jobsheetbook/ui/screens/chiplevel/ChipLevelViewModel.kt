@@ -72,11 +72,35 @@ class ChipLevelViewModel @Inject constructor(
         _techMechEnquiryState.value = null
     }
 
-    val techMechPipelineSummary: StateFlow<TechMechPipelineSummary> = combine(
+    private fun dailyTickFlow(): Flow<Long> = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            val nextMidnight = java.util.Calendar.getInstance().apply {
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 1)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            kotlinx.coroutines.delay((nextMidnight - System.currentTimeMillis()).coerceAtLeast(1_000L))
+        }
+    }
+
+    // Shared upstream flow so the full jobs table is collected and mapped once instead of twice.
+    private val sharedJobsAndChipData: Flow<Triple<List<Job>, Map<Long, ChipLevelInfo>, Long>> = combine(
         jobRepository.getAllJobs(),
-        chipLevelRepo.chipLevelData
-    ) { jobs, chipData ->
-        val ninetyDaysAgo = System.currentTimeMillis() - TRACKER_RECENT_DAYS * 24 * 60 * 60 * 1000L
+        chipLevelRepo.chipLevelData,
+        dailyTickFlow()
+    ) { jobs, chipData, nowMs ->
+        Triple(jobs, chipData, nowMs)
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).shareIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        replay = 1
+    )
+
+    val techMechPipelineSummary: StateFlow<TechMechPipelineSummary> = sharedJobsAndChipData.map { (jobs, chipData, nowMs) ->
+        val ninetyDaysAgo = nowMs - TRACKER_RECENT_DAYS * 24 * 60 * 60 * 1000L
         val candidateJobs = jobs.filter { job ->
             if (job.isDeleted) return@filter false
             val atTechMech = isAtTechMech(job.status)
@@ -129,19 +153,18 @@ class ChipLevelViewModel @Inject constructor(
             oldestPendingDays = oldestDays,
             incompleteRecords = incompleteRecords
         )
-    }.stateIn(
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         TechMechPipelineSummary(0, 0, 0, 0, 0, null, 0, 0)
     )
 
     val chipLevelJobsFlow: StateFlow<List<ChipLevelJobItem>> = combine(
-        jobRepository.getAllJobs(),
-        chipLevelRepo.chipLevelData,
+        sharedJobsAndChipData,
         _searchQuery,
         _selectedFilter
-    ) { jobs, chipData, query, filter ->
-        val ninetyDaysAgo = System.currentTimeMillis() - TRACKER_RECENT_DAYS * 24 * 60 * 60 * 1000L
+    ) { (jobs, chipData, nowMs), query, filter ->
+        val ninetyDaysAgo = nowMs - TRACKER_RECENT_DAYS * 24 * 60 * 60 * 1000L
         val hasSearchQuery = query.isNotBlank()
 
         val candidateJobs = jobs.filter { job ->
@@ -201,18 +224,24 @@ class ChipLevelViewModel @Inject constructor(
             .sortedByDescending { it.job.lastModified }
 
         atTechMechList + backFromTechMechList
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun saveChipLevelDetails(jobId: Long, tmJobId: String, tmCost: Int, finalCost: Int, workDone: String) {
         viewModelScope.launch {
-            saveChipLevelChargesUseCase.execute(
-                jobId = jobId,
-                tmJobId = tmJobId,
-                workDone = workDone,
-                tmCost = tmCost,
-                finalCost = finalCost,
-                clearManualOverride = finalCost > 0
-            )
+            try {
+                saveChipLevelChargesUseCase.execute(
+                    jobId = jobId,
+                    tmJobId = tmJobId,
+                    workDone = workDone,
+                    tmCost = tmCost,
+                    finalCost = finalCost,
+                    clearManualOverride = finalCost > 0
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("ChipLevelViewModel", "Failed to save chip-level details for job $jobId", e)
+            }
         }
     }
 }

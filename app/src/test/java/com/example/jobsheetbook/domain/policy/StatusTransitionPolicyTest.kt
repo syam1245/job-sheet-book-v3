@@ -54,7 +54,7 @@ class StatusTransitionPolicyTest {
             Pair(JobStatus.READY, JobStatus.IN_PROGRESS) to listOf(WarningReason.BackwardMove),
             Pair(JobStatus.READY, JobStatus.READY) to emptyList(),
             Pair(JobStatus.READY, JobStatus.CHIP_LEVEL) to listOf(WarningReason.BackwardMove),
-            Pair(JobStatus.READY, JobStatus.PENDING) to emptyList(),
+            Pair(JobStatus.READY, JobStatus.PENDING) to listOf(WarningReason.BackwardMove),
             Pair(JobStatus.READY, JobStatus.DELIVERED) to emptyList(),
             Pair(JobStatus.READY, JobStatus.RETURN) to emptyList(),
 

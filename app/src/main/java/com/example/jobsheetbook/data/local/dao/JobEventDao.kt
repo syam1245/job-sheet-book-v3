@@ -52,6 +52,9 @@ interface JobEventDao {
     @Query("SELECT * FROM job_events")
     suspend fun getAllEventsList(): List<JobEventEntity>
 
+    @Query("SELECT timestamp FROM job_events WHERE isDeleted = 0")
+    fun getAllActiveEventTimestamps(): Flow<List<Long>>
+
     @Query("SELECT MAX(lastModified) FROM job_events")
     suspend fun getMaxLastModified(): Long?
 

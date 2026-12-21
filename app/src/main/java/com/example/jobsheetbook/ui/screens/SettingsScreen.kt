@@ -26,9 +26,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.jobsheetbook.data.sync.SyncResult
 import com.example.jobsheetbook.ui.theme.*
 import com.example.jobsheetbook.ui.viewmodel.JobViewModel
+import com.example.jobsheetbook.ui.viewmodel.WorkDayViewModel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -36,8 +38,11 @@ import java.util.*
 @Composable
 fun SettingsScreen(
     viewModel: JobViewModel = hiltViewModel(),
-    onOpenTrash: () -> Unit = {}
+    workDayViewModel: WorkDayViewModel = hiltViewModel(),
+    onOpenTrash: () -> Unit = {},
+    onOpenWorkCalendar: () -> Unit = {}
 ) {
+    val workDayState by workDayViewModel.uiState.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsState()
     val syncResult by viewModel.syncResult.collectAsState()
     val lastSyncTime by viewModel.lastSyncTime.collectAsState()
@@ -72,7 +77,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Black,
                         fontSize = 28.sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = LocalSemanticTypography.current.brand
                 )
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -94,6 +99,36 @@ fun SettingsScreen(
             }
 
             Card(
+                onClick = onOpenWorkCalendar,
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Leave & Work Calendar", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        val missedCount = workDayState.missedWorkDays.size
+                        Text(
+                            text = if (missedCount > 0) {
+                                "$missedCount unconfirmed day${if (missedCount > 1) "s" else ""} with 0 jobs"
+                            } else {
+                                "Mark leave days & review working schedule (Mon–Sat)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (missedCount > 0) StatusDiagnosing else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            Card(
                 onClick = onOpenTrash,
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -105,7 +140,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = com.example.jobsheetbook.ui.theme.RubyRed)
                     Column {
                         Text("Trash Bin", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                         Text("Find and restore deleted jobs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -226,9 +261,20 @@ fun SettingsScreen(
                             }
                         }
 
-                        // Online/Offline status pill
+                        // Reflect real sync state instead of a hardcoded "Active" pill
+                        val syncPillColor = when {
+                            isSyncing -> MaterialTheme.colorScheme.primary
+                            syncResult?.success == false -> MaterialTheme.colorScheme.error
+                            else -> StatusReady
+                        }
+                        val syncPillLabel = when {
+                            isSyncing -> "Syncing"
+                            syncResult?.success == false -> "Issue"
+                            syncResult?.success == true -> "Synced"
+                            else -> "Ready"
+                        }
                         Surface(
-                            color = StatusReady.copy(alpha = 0.15f),
+                            color = syncPillColor.copy(alpha = 0.15f),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Row(
@@ -240,14 +286,14 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(StatusReady)
+                                        .background(syncPillColor)
                                 )
                                 Text(
-                                    text = "Active",
+                                    text = syncPillLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = StatusReady
+                                    color = syncPillColor
                                 )
                             }
                         }
@@ -336,7 +382,9 @@ fun SettingsScreen(
             
             var dbSize by remember { mutableStateOf("") }
             LaunchedEffect(Unit) {
-                dbSize = viewModel.getLocalDbSize(context)
+                dbSize = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    viewModel.getLocalDbSize(context)
+                }
             }
 
             val restoreLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -402,6 +450,9 @@ fun SettingsScreen(
                                                 showRestoreConfirmDialog = null
                                                 snackbarHostState.showSnackbar("Unable to open selected backup file.")
                                             }
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            tempFile?.delete()
+                                            throw e
                                         } catch (e: Exception) {
                                             tempFile?.delete()
                                             isRestoring = false
@@ -525,7 +576,8 @@ fun SettingsScreen(
                             )
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !isSyncing
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -548,7 +600,8 @@ fun SettingsScreen(
                             )
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !isSyncing
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))

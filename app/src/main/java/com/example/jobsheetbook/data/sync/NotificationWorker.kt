@@ -41,10 +41,7 @@ class NotificationWorker @AssistedInject constructor(
      * Mon–Sat (Calendar.MONDAY=2 .. Calendar.SATURDAY=7), 10:00 AM–7:59 PM.
      * Notifications must NEVER fire outside this window for any rule type.
      */
-    private fun isWithinWorkingHours(): Boolean {
-        val cal = Calendar.getInstance()
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val day = cal.get(Calendar.DAY_OF_WEEK)
+    private fun isWithinWorkingHours(hour: Int, day: Int): Boolean {
         return hour in 10..19 && day in Calendar.MONDAY..Calendar.SATURDAY
     }
 
@@ -67,10 +64,29 @@ class NotificationWorker @AssistedInject constructor(
         val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
 
         val ignoreTimeCheck = inputData.getBoolean("ignore_time_check", false)
-        val isWorkingHours = isWithinWorkingHours()
+        val isWorkingHours = isWithinWorkingHours(currentHour, dayOfWeek)
+        val isReportGraceHour = currentHour == 20 && dayOfWeek in Calendar.MONDAY..Calendar.SATURDAY
 
         // ── Working-hours gate — MUST be first: no DAO queries, no channel creation before this ──
         if (!ignoreTimeCheck && !isWorkingHours) {
+            // Allow the 19:30 daily report reminder grace window during 20:00-20:59 so hourly workers never miss it.
+            if (isReportGraceHour) {
+                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                createNotificationChannel(notificationManager)
+                if (notificationsEnabled(notificationManager)) {
+                    val reportPrefs = context.getSharedPreferences("report_prefs", Context.MODE_PRIVATE)
+                    val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT).format(cal.time)
+                    val lastReminderDate = reportPrefs.getString("last_report_reminder_date", "")
+                    if (com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
+                            currentHour, currentMinute, 19, 30, today, lastReminderDate
+                        ) && reportPrefs.getString("last_report_date", "") != today
+                    ) {
+                        if (sendReportReminderNotification(notificationManager)) {
+                            reportPrefs.edit().putString("last_report_reminder_date", today).apply()
+                        }
+                    }
+                }
+            }
             Result.success()
         } else {
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -163,13 +179,11 @@ class NotificationWorker @AssistedInject constructor(
         val dueDateCal = Calendar.getInstance()
 
         for (job in activeJobs) {
-            // Skip if snoozed
-            if (notificationStateRepo.isSnoozed(job.jobId)) continue
-
             val lastEvent = lastStatusChangeByJobId[job.jobId]
             val referenceTime = lastEvent?.timestamp ?: job.createdAt
-            val daysElapsed = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - referenceTime).toInt()
-            
+            val nowMs = System.currentTimeMillis()
+            val daysElapsed = TimeUnit.MILLISECONDS.toDays((nowMs - referenceTime).coerceAtLeast(0L)).toInt()
+
             var title: String? = null
             var body: String? = null
 
@@ -178,15 +192,14 @@ class NotificationWorker @AssistedInject constructor(
             val make = job.make
             val model = job.model
 
-            // FIX 1: Loosened string matching to prevent trailing spaces from breaking logic
             val currentStatus = job.status.trim()
-            val isChipLevel = currentStatus.equals("Chip-Level", ignoreCase = true) || 
-                              currentStatus.equals("Chip Level", ignoreCase = true) ||
-                              currentStatus.contains("Chip", ignoreCase = true)
+            val statusEnum = com.example.jobsheetbook.domain.models.JobStatus.fromString(currentStatus)
+            val isChipLevel = statusEnum == com.example.jobsheetbook.domain.models.JobStatus.CHIP_LEVEL ||
+                statusEnum == com.example.jobsheetbook.domain.models.JobStatus.SENT_OUT
 
             val chipInfo = chipLevelData[job.jobId]
             val tmSince = chipInfo?.pickedUpAt ?: job.createdAt
-            val tmDaysElapsed = TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - tmSince).toInt()
+            val tmDaysElapsed = TimeUnit.MILLISECONDS.toDays((nowMs - tmSince).coerceAtLeast(0L)).toInt()
             // Shared follow-up state — identical thresholds as ChipLevelTrackerScreen
             val followUpState = TechMechStatusUtil.getFollowUpState(
                 isAtTechMech = isChipLevel,
@@ -203,9 +216,9 @@ class NotificationWorker @AssistedInject constructor(
             }
             val partsState = partsOrderRepo.getState(job.jobId)
             val partsOrderStatus = partsState?.orderStatus
-            val isNotReadyOrTerminal = !currentStatus.equals("Ready", ignoreCase = true) &&
-                !currentStatus.equals("Delivered", ignoreCase = true) &&
-                !currentStatus.startsWith("Return", ignoreCase = true)
+            val isNotReadyOrTerminal = statusEnum != com.example.jobsheetbook.domain.models.JobStatus.READY &&
+                statusEnum != com.example.jobsheetbook.domain.models.JobStatus.DELIVERED &&
+                statusEnum != com.example.jobsheetbook.domain.models.JobStatus.RETURN
 
             val dueAlert = daysUntilDue?.let { days ->
                 when {
@@ -219,8 +232,15 @@ class NotificationWorker @AssistedInject constructor(
                     days == 1L && isNotReadyOrTerminal && (currentHour in 10..12 || currentHour in 15..17) ->
                         "⚠️ Due Date Tomorrow" to "Job #$displayId must be ready by EOD tomorrow."
                     // Rule 4C: Job Due in 3 Days (Chip-Level) — notify during morning window
-                    days in 0..3 && isChipLevel && currentHour in 10..12 ->
-                        "⚠️ Due in $days days" to "Follow up with TechMech for Job #$displayId, TechMech deadline is ${days - 2} days away."
+                    days in 0..3 && isChipLevel && currentHour in 10..12 -> {
+                        val tmDaysLeft = days - 2
+                        val tmDeadlineText = when {
+                            tmDaysLeft < 0 -> "TechMech deadline has passed."
+                            tmDaysLeft == 0L -> "TechMech deadline is today."
+                            else -> "TechMech deadline is $tmDaysLeft day(s) away."
+                        }
+                        "⚠️ Due in $days days" to "Follow up with TechMech for Job #$displayId, $tmDeadlineText"
+                    }
                     // Rule 4D: Job Due in 2 Days (Parts Pending) — notify in morning or midday window
                     days in 0..2 && (partsOrderStatus.equals("Pending", ignoreCase = true) || partsOrderStatus.equals("Ordered", ignoreCase = true)) && (currentHour in 10..12 || currentHour in 13..15) ->
                         "⚠️ Due in $days days" to "Parts still pending for Job #$displayId, may miss deadline."
@@ -267,22 +287,24 @@ class NotificationWorker @AssistedInject constructor(
             }
 
             if (title != null && body != null) {
+                val isCritical = title.contains("Overdue") || title.contains("Unpaid") || title.contains("⚠️") || title.contains("🚨")
+                val isMedium = title.contains("Stuck") || title.contains("Follow-Up") || title.contains("Due in")
+                val isActuallyCritical = isCritical && !isMedium
+
+                // Never let an earlier non-critical snooze silence an escalated critical alert.
+                if (!isActuallyCritical && notificationStateRepo.isSnoozed(job.jobId)) {
+                    continue
+                }
+
                 val jobState = notificationStateRepo.getState(job.jobId)
                 val nextCount = jobState.notifyCount + 1
-
-                // FIX 3: Prevent Overdue/Critical alerts from being swallowed by the 5-limit auto-snooze
-                val isCritical = title?.contains("Overdue") == true || title?.contains("Unpaid") == true || title?.contains("⚠️") == true || title?.contains("🚨") == true
-                val isMedium = title?.contains("Stuck") == true || title?.contains("Follow-Up") == true || title?.contains("Due in") == true
-
-                // Note: Rule 4C & 4D titles start with ⚠️ but are Medium severity. Let's adjust isCritical logic
-                val isActuallyCritical = isCritical && !isMedium
 
                 val cooldownMs = if (isActuallyCritical) {
                     TimeUnit.HOURS.toMillis(2)
                 } else {
                     TimeUnit.HOURS.toMillis(12)
                 }
-                if (jobState.lastNotifiedAt > 0L && (System.currentTimeMillis() - jobState.lastNotifiedAt) < cooldownMs) {
+                if (jobState.lastNotifiedAt > 0L && (nowMs - jobState.lastNotifiedAt) < cooldownMs) {
                     continue
                 }
 
@@ -296,7 +318,8 @@ class NotificationWorker @AssistedInject constructor(
                     continue
                 }
 
-                if (sendNotification(notificationManager, job.jobId.toInt(), job.jobId, title, body)) {
+                val jobNotificationId = (JOB_NOTIF_BASE + (job.jobId % 100_000L)).toInt()
+                if (sendNotification(notificationManager, jobNotificationId, job.jobId, title, body)) {
                     notificationStateRepo.incrementCount(job.jobId)
                     qualifyingJobsCount++
                 }
@@ -308,12 +331,17 @@ class NotificationWorker @AssistedInject constructor(
 
         // Parts order check loop
         val pendingParts = partsOrderRepo.getAllPendingStates()
+        val partsPrefs = context.getSharedPreferences("parts_notify_prefs", Context.MODE_PRIVATE)
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT).format(java.util.Date())
+        val activeJobsById = activeJobs.associateBy { it.jobId }
+        val partsNowMs = System.currentTimeMillis()
 
         for (state in pendingParts) {
-            val job = jobDao.getJobById(state.jobId) ?: continue
+            val job = activeJobsById[state.jobId] ?: jobDao.getJobById(state.jobId) ?: continue
+            val trimmedStatus = job.status.trim()
             if (job.isArchived ||
-                job.status.equals("Delivered", ignoreCase = true) ||
-                job.status.equals("Return", ignoreCase = true)
+                trimmedStatus.equals("Delivered", ignoreCase = true) ||
+                trimmedStatus.equals("Return", ignoreCase = true)
             ) {
                 partsOrderRepo.clearState(state.jobId)
                 continue
@@ -323,20 +351,17 @@ class NotificationWorker @AssistedInject constructor(
             val make = job.make
             val model = job.model
             val parts = state.detectedParts.joinToString(", ")
-            
+
             var pTitle: String? = null
             var pBody: String? = null
-            var notificationId: Int = 0
+            var notificationId = 0
 
             val partsPendingDays = TimeUnit.MILLISECONDS.toDays(
-                System.currentTimeMillis() - state.detectedAt
+                (partsNowMs - state.detectedAt).coerceAtLeast(0L)
             ).toInt()
-
-            val partsPrefs = context.getSharedPreferences(
-                "parts_notify_prefs", Context.MODE_PRIVATE)
-            val today = java.text.SimpleDateFormat(
-                "yyyyMMdd", java.util.Locale.getDefault())
-                .format(java.util.Date())
+            val orderedDaysAgo = state.orderedAt?.let {
+                TimeUnit.MILLISECONDS.toDays((partsNowMs - it).coerceAtLeast(0L)).toInt()
+            } ?: Int.MAX_VALUE
 
             var preferenceToMark: Pair<String, String>? = null
             val missedFridayKey = "friday_missed_notify_${state.jobId}"
@@ -345,6 +370,7 @@ class NotificationWorker @AssistedInject constructor(
             val isMissedFridayDue = state.orderStatus == "Pending" &&
                 dayOfWeek == Calendar.MONDAY &&
                 detectedDay == Calendar.FRIDAY &&
+                partsPendingDays <= 4 &&
                 com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
                     currentHour, currentMinute, 10, 0, today, partsPrefs.getString(missedFridayKey, "")
                 )
@@ -353,6 +379,7 @@ class NotificationWorker @AssistedInject constructor(
             val isSaturdayArrivalDue = state.orderStatus == "Ordered" &&
                 dayOfWeek == Calendar.MONDAY &&
                 orderedDay == Calendar.SATURDAY &&
+                orderedDaysAgo <= 4 &&
                 com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
                     currentHour, currentMinute, 10, 0, today, partsPrefs.getString(saturdayArrivalKey, "")
                 )
@@ -360,11 +387,12 @@ class NotificationWorker @AssistedInject constructor(
             val lastPartsNotifyDate = partsPrefs.getString("last_parts_notify_${state.jobId}", "")
             val pastKey = "cutoffpast_notify_${state.jobId}"
             val cutoffKey = "cutoff_notify_${state.jobId}"
+            val partsIdBase = PARTS_NOTIF_BASE + ((state.jobId % 10_000L) * 10L)
 
             if (isMissedFridayDue) {
                 pTitle = "📦 Friday Order Missed"
                 pBody = "Job #${displayId} | ${parts} not ordered Friday. Order now — parts arrive Monday. Complete job Monday from 10 AM."
-                notificationId = (state.jobId * 10 + 3).toInt()
+                notificationId = (partsIdBase + 3).toInt()
                 preferenceToMark = missedFridayKey to today
             } else if (state.confirmedOrder &&
                 state.orderStatus == "Pending" &&
@@ -373,7 +401,7 @@ class NotificationWorker @AssistedInject constructor(
             ) {
                 pTitle = "📦 Parts Order Stuck (3+ Days)"
                 pBody = "Job #${displayId} | ${customerName}'s ${make} needs: ${parts}. Pending for ${partsPendingDays} days — follow up with supplier or cancel."
-                notificationId = (state.jobId * 10 + 6).toInt()
+                notificationId = (partsIdBase + 6).toInt()
                 preferenceToMark = "last_parts_notify_${state.jobId}" to today
             } else if (state.confirmedOrder &&
                 state.orderStatus == "Pending" &&
@@ -382,7 +410,7 @@ class NotificationWorker @AssistedInject constructor(
             ) {
                 pTitle = "📦 Parts Order Pending"
                 pBody = "Job #${displayId} | ${customerName}'s ${make}: ${parts} order not placed yet. Open job to order via WhatsApp."
-                notificationId = (state.jobId * 10 + 5).toInt()
+                notificationId = (partsIdBase + 5).toInt()
                 preferenceToMark = "last_parts_notify_${state.jobId}" to today
             } else if (state.orderStatus == "Pending" &&
                 currentHour >= 19 &&
@@ -391,7 +419,7 @@ class NotificationWorker @AssistedInject constructor(
                 // "Courier Cutoff Passed" — fire once per day after 7 PM if not yet ordered
                 pTitle = "🚨 Courier Cutoff Passed!"
                 pBody = "Job #${displayId} | ${customerName}'s ${make} ${model}: ${parts} not ordered. Order first thing tomorrow morning."
-                notificationId = (state.jobId * 10 + 2).toInt()
+                notificationId = (partsIdBase + 2).toInt()
                 preferenceToMark = pastKey to today
             } else if (state.orderStatus == "Pending" &&
                 currentHour >= 18 &&
@@ -400,12 +428,12 @@ class NotificationWorker @AssistedInject constructor(
                 // "Order Before Cutoff" — fire once per day after 6 PM if not yet ordered
                 pTitle = "⚠️ Order Parts Before Cutoff!"
                 pBody = "Job #${displayId} needs: ${parts}. Order before 7 PM or customer waits another day!"
-                notificationId = (state.jobId * 10 + 1).toInt()
+                notificationId = (partsIdBase + 1).toInt()
                 preferenceToMark = cutoffKey to today
             } else if (isSaturdayArrivalDue) {
                 pTitle = "📬 Parts Should Arrive Today"
                 pBody = "Job #${displayId} | ${customerName}'s ${make} ${model}: ${parts} ordered Saturday. Check delivery and start repair."
-                notificationId = (state.jobId * 10 + 4).toInt()
+                notificationId = (partsIdBase + 4).toInt()
                 preferenceToMark = saturdayArrivalKey to today
             }
 
@@ -439,8 +467,6 @@ class NotificationWorker @AssistedInject constructor(
         // Remind at 7:30 PM (19:30) if report not yet generated today
         val reportPrefs = context.getSharedPreferences(
             "report_prefs", Context.MODE_PRIVATE)
-        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
-            .format(java.util.Date())
         val lastReminderDate = reportPrefs.getString("last_report_reminder_date", "")
         val isReportReminderDue = com.example.jobsheetbook.util.NotificationSlotUtil.isSlotDue(
             currentHour, currentMinute, 19, 30, today, lastReminderDate
@@ -460,7 +486,7 @@ class NotificationWorker @AssistedInject constructor(
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException) throw e
         android.util.Log.e("NotificationWorker", "Error in NotificationWorker execution", e)
-        Result.failure()
+        if (runAttemptCount >= 3) Result.failure() else Result.retry()
     }
 
     private fun sendReportReminderNotification(manager: NotificationManager): Boolean {
@@ -492,7 +518,7 @@ class NotificationWorker @AssistedInject constructor(
         }
         val dismissPendingIntent = PendingIntent.getBroadcast(
             context,
-            notificationId + 100000,
+            notificationId + 1_000_000,
             dismissIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -503,7 +529,7 @@ class NotificationWorker @AssistedInject constructor(
             putExtra("notification_id", notificationId)
         }
         val snooze1PendingIntent = PendingIntent.getBroadcast(
-            context, notificationId + 200000, snooze1Intent,
+            context, notificationId + 2_000_000, snooze1Intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -513,7 +539,7 @@ class NotificationWorker @AssistedInject constructor(
             putExtra("notification_id", notificationId)
         }
         val snooze2PendingIntent = PendingIntent.getBroadcast(
-            context, notificationId + 300000, snooze2Intent,
+            context, notificationId + 3_000_000, snooze2Intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -522,6 +548,7 @@ class NotificationWorker @AssistedInject constructor(
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(pendingIntent)
@@ -580,6 +607,8 @@ class NotificationWorker @AssistedInject constructor(
 
     companion object {
         private val DAY_MILLIS = TimeUnit.DAYS.toMillis(1)
+        private const val JOB_NOTIF_BASE = 10_000_000L
+        private const val PARTS_NOTIF_BASE = 50_000_000L
 
         /**
          * Computes whole calendar days between two local-midnight timestamps, rounding

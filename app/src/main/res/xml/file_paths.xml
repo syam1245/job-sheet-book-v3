@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-files-path name="external_files" path="." />
-    <files-path name="internal_files" path="." />
-    <cache-path name="cache" path="." />
+    <external-files-path name="external_downloads" path="Download/" />
+    <external-files-path name="external_documents" path="Documents/JobSheetBook/" />
+    <external-files-path name="external_exports" path="exports/" />
+    <files-path name="internal_exports" path="exports/" />
+    <cache-path name="shared_cache" path="share/" />
 </paths>

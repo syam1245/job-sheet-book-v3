@@ -16,7 +16,12 @@ fun JobEntity.toDomain(): Job {
         make = this.make,
         model = this.model,
         serialNumber = this.serialNumber,
-        devicePassword = DevicePasswordCrypto.decrypt(this.devicePassword),
+        devicePassword = try {
+            DevicePasswordCrypto.decrypt(this.devicePassword)
+        } catch (e: Exception) {
+            android.util.Log.e("JobMapper", "Failed to decrypt device password for job ${this.jobId}", e)
+            ""
+        },
         remarks = this.remarks,
         status = JobStatus.fromString(this.status),
         rawStatus = this.status,

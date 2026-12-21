@@ -89,4 +89,20 @@
     <string name="dialog_msg_permanent_delete">This will permanently delete %1$s and all of its history. This action cannot be undone.</string>
     <string name="msg_job_permanently_deleted">%1$s permanently deleted</string>
     <string name="msg_job_delete_failed">This job could not be deleted</string>
+
+    <!-- Rate Book -->
+    <string name="nav_rates">Rates</string>
+    <string name="rate_book_title">Rate Book</string>
+    <string name="rate_book_subtitle">Accounts costs &amp; component prices</string>
+    <string name="action_add_rate">Add rate</string>
+    <string name="placeholder_search_rates">Search component, brand, type, wattage…</string>
+    <string name="label_accounts_cost">Accounts Cost (₹)</string>
+    <string name="label_customer_price_optional">Customer Price (₹, optional)</string>
+    <string name="helper_customer_price_optional">Leave blank to keep accounts cost as reference only</string>
+    <string name="label_save_to_rates">Save to Rate Book</string>
+    <string name="subtitle_save_to_rates">Remember this component for future lookup</string>
+    <string name="section_saved_rates">Saved Rate Book</string>
+    <string name="section_standard_catalog">Standard Service Catalog</string>
+    <string name="label_ref_accounts_cost">Accounts: ₹%1$d</string>
+    <string name="label_customer_rate_short">Cust: ₹%1$d</string>
 </resources>

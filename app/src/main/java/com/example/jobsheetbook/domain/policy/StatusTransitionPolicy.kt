@@ -54,7 +54,7 @@ class StatusTransitionPolicy @Inject constructor() {
                 }
             }
 
-            if (fromStatus == JobStatus.READY && toStatus == JobStatus.CHIP_LEVEL) {
+            if (fromStatus == JobStatus.READY && (toStatus == JobStatus.CHIP_LEVEL || toStatus == JobStatus.PENDING)) {
                 reasons.add(WarningReason.BackwardMove)
             }
         }

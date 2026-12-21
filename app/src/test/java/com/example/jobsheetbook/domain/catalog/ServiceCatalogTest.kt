@@ -106,8 +106,8 @@ class ServiceCatalogTest {
     }
 
     @Test
-    fun `keyboard change specifically matches both Keyboard and Motherboard due to board keyword`() {
+    fun `keyboard change matches only Keyboard and not Motherboard`() {
         val detected = PartsKeywordDetector.detectParts("Keyboard change").toSet()
-        assertEquals(setOf("Keyboard", "Motherboard"), detected)
+        assertEquals(setOf("Keyboard"), detected)
     }
 }
