@@ -36,6 +36,14 @@ class NotificationWorker @AssistedInject constructor(
     private val partsOrderRepo: PartsOrderRepository
 ) : CoroutineWorker(context, params) {
 
+    private enum class AlertSeverity { NORMAL, MEDIUM, CRITICAL }
+
+    private data class AlertPayload(
+        val title: String,
+        val body: String,
+        val severity: AlertSeverity
+    )
+
     /**
      * Single source of truth for working hours enforcement.
      * Mon–Sat (Calendar.MONDAY=2 .. Calendar.SATURDAY=7), 10:00 AM–7:59 PM.
@@ -98,7 +106,7 @@ class NotificationWorker @AssistedInject constructor(
             } else {
 
             val missingCostPrefs = context.getSharedPreferences("missing_cost_prefs", Context.MODE_PRIVATE)
-            val todayStr = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault()).format(java.util.Date())
+            val todayStr = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT).format(java.util.Date())
 
             // Missing-cost slots: 10:25, 13:00, 19:00 with GRACE_MINUTES = 150.
             // Windows: [10:25, 12:55), [13:00, 15:30), [19:00, 21:30) do not overlap, so order is chronological.
@@ -169,7 +177,6 @@ class NotificationWorker @AssistedInject constructor(
                     .associateBy { it.jobId }
             }
         
-        var qualifyingJobsCount = 0
         val todayMidnightMillis = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -177,11 +184,11 @@ class NotificationWorker @AssistedInject constructor(
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
         val dueDateCal = Calendar.getInstance()
+        val nowMs = System.currentTimeMillis()
 
         for (job in activeJobs) {
             val lastEvent = lastStatusChangeByJobId[job.jobId]
             val referenceTime = lastEvent?.timestamp ?: job.createdAt
-            val nowMs = System.currentTimeMillis()
             val daysElapsed = TimeUnit.MILLISECONDS.toDays((nowMs - referenceTime).coerceAtLeast(0L)).toInt()
 
             var title: String? = null
@@ -220,17 +227,29 @@ class NotificationWorker @AssistedInject constructor(
                 statusEnum != com.example.jobsheetbook.domain.models.JobStatus.DELIVERED &&
                 statusEnum != com.example.jobsheetbook.domain.models.JobStatus.RETURN
 
-            val dueAlert = daysUntilDue?.let { days ->
+            val dueAlert: AlertPayload? = daysUntilDue?.let { days ->
                 when {
                     // Rule 4A: Job Overdue
                     days < 0 && isNotReadyOrTerminal ->
-                        "🚨 Due Date MISSED" to "Job #$displayId overdue by ${-days} days, customer may arrive."
+                        AlertPayload(
+                            "🚨 Due Date MISSED",
+                            "Job #$displayId overdue by ${-days} days, customer may arrive.",
+                            AlertSeverity.CRITICAL
+                        )
                     // Rule 4B: Job Due Today
                     days == 0L && isNotReadyOrTerminal ->
-                        "⚠️ Due Date TODAY" to "Job #$displayId must be ready TODAY!"
+                        AlertPayload(
+                            "⚠️ Due Date TODAY",
+                            "Job #$displayId must be ready TODAY!",
+                            AlertSeverity.CRITICAL
+                        )
                     // Rule 4B2: Job Due Tomorrow — notify in morning (10-12) or afternoon (15-17)
                     days == 1L && isNotReadyOrTerminal && (currentHour in 10..12 || currentHour in 15..17) ->
-                        "⚠️ Due Date Tomorrow" to "Job #$displayId must be ready by EOD tomorrow."
+                        AlertPayload(
+                            "⚠️ Due Date Tomorrow",
+                            "Job #$displayId must be ready by EOD tomorrow.",
+                            AlertSeverity.CRITICAL
+                        )
                     // Rule 4C: Job Due in 3 Days (Chip-Level) — notify during morning window
                     days in 0..3 && isChipLevel && currentHour in 10..12 -> {
                         val tmDaysLeft = days - 2
@@ -239,57 +258,68 @@ class NotificationWorker @AssistedInject constructor(
                             tmDaysLeft == 0L -> "TechMech deadline is today."
                             else -> "TechMech deadline is $tmDaysLeft day(s) away."
                         }
-                        "⚠️ Due in $days days" to "Follow up with TechMech for Job #$displayId, $tmDeadlineText"
+                        AlertPayload(
+                            "⚠️ Due in $days days",
+                            "Follow up with TechMech for Job #$displayId, $tmDeadlineText",
+                            AlertSeverity.MEDIUM
+                        )
                     }
                     // Rule 4D: Job Due in 2 Days (Parts Pending) — notify in morning or midday window
                     days in 0..2 && (partsOrderStatus.equals("Pending", ignoreCase = true) || partsOrderStatus.equals("Ordered", ignoreCase = true)) && (currentHour in 10..12 || currentHour in 13..15) ->
-                        "⚠️ Due in $days days" to "Parts still pending for Job #$displayId, may miss deadline."
+                        AlertPayload(
+                            "⚠️ Due in $days days",
+                            "Parts still pending for Job #$displayId, may miss deadline.",
+                            AlertSeverity.MEDIUM
+                        )
                     else -> null
                 }
             }
 
-            if (dueAlert != null) {
-                title = dueAlert.first
-                body = dueAlert.second
-            } else {
-                when {
-                    // Rule 3C - Overdue at TechMech (delegated to TechMechStatusUtil)
-                    isChipLevel && followUpState == FollowUpState.OVERDUE -> {
-                        title = "⚠️ TechMech Job Overdue"
-                        body = "Job #$displayId | $customerName's $make $model has been at TechMech for $tmDaysElapsed days with NO update. Call TechMech immediately."
-                    }
-                    // Rule 3A - Needs follow-up at TechMech (delegated to TechMechStatusUtil)
-                    isChipLevel && followUpState == FollowUpState.NEEDS_FOLLOW_UP -> {
-                        title = "TechMech Follow-Up Needed"
-                        body = "Job #$displayId | $customerName's $make $model was sent to TechMech $tmDaysElapsed days ago with no update."
-                    }
-                    // Rule 2
-                    (currentStatus.equals("Work in-progress", ignoreCase = true) || currentStatus.equals("In Progress", ignoreCase = true)) && daysElapsed >= 4 -> {
-                        title = "Repair Taking Longer Than Usual"
-                        body = "Job #$displayId | $customerName's $make $model is in progress for $daysElapsed days. Any update on the repair?"
-                    }
-                    // Rule 4
-                    currentStatus.equals("Ready", ignoreCase = true) && daysElapsed >= 3 -> {
-                        title = "Customer Not Collecting"
-                        body = "Job #$displayId | $customerName's $make $model has been Ready for $daysElapsed days. Has the customer been contacted?"
-                    }
-                    // Rule 5
-                    currentStatus.equals("Pending", ignoreCase = true) && daysElapsed >= 5 -> {
-                        title = "Pending Job Needs Attention"
-                        body = "Job #$displayId | $customerName's $make $model has been on hold for $daysElapsed days. Is the pending reason resolved?"
-                    }
-                    // Rule 1
-                    currentStatus.equals("Received", ignoreCase = true) && daysElapsed >= 1 -> {
-                        title = "Waiting for Work to Start"
-                        body = "Job #$displayId | $customerName's $make $model has been sitting at Received for $daysElapsed day(s). Has work started yet?"
-                    }
-                }
+            val alert: AlertPayload? = dueAlert ?: when {
+                // Rule 3C - Overdue at TechMech (delegated to TechMechStatusUtil)
+                isChipLevel && followUpState == FollowUpState.OVERDUE -> AlertPayload(
+                    "⚠️ TechMech Job Overdue",
+                    "Job #$displayId | $customerName's $make $model has been at TechMech for $tmDaysElapsed days with NO update. Call TechMech immediately.",
+                    AlertSeverity.CRITICAL
+                )
+                // Rule 3A - Needs follow-up at TechMech (delegated to TechMechStatusUtil)
+                isChipLevel && followUpState == FollowUpState.NEEDS_FOLLOW_UP -> AlertPayload(
+                    "TechMech Follow-Up Needed",
+                    "Job #$displayId | $customerName's $make $model was sent to TechMech $tmDaysElapsed days ago with no update.",
+                    AlertSeverity.MEDIUM
+                )
+                // Rule 2
+                (currentStatus.equals("Work in-progress", ignoreCase = true) || currentStatus.equals("In Progress", ignoreCase = true)) && daysElapsed >= 4 -> AlertPayload(
+                    "Repair Taking Longer Than Usual",
+                    "Job #$displayId | $customerName's $make $model is in progress for $daysElapsed days. Any update on the repair?",
+                    AlertSeverity.NORMAL
+                )
+                // Rule 4
+                currentStatus.equals("Ready", ignoreCase = true) && daysElapsed >= 3 -> AlertPayload(
+                    "Customer Not Collecting",
+                    "Job #$displayId | $customerName's $make $model has been Ready for $daysElapsed days. Has the customer been contacted?",
+                    AlertSeverity.NORMAL
+                )
+                // Rule 5
+                currentStatus.equals("Pending", ignoreCase = true) && daysElapsed >= 5 -> AlertPayload(
+                    "Pending Job Needs Attention",
+                    "Job #$displayId | $customerName's $make $model has been on hold for $daysElapsed days. Is the pending reason resolved?",
+                    AlertSeverity.NORMAL
+                )
+                // Rule 1
+                currentStatus.equals("Received", ignoreCase = true) && daysElapsed >= 1 -> AlertPayload(
+                    "Waiting for Work to Start",
+                    "Job #$displayId | $customerName's $make $model has been sitting at Received for $daysElapsed day(s). Has work started yet?",
+                    AlertSeverity.NORMAL
+                )
+                else -> null
             }
 
-            if (title != null && body != null) {
-                val isCritical = title.contains("Overdue") || title.contains("Unpaid") || title.contains("⚠️") || title.contains("🚨")
-                val isMedium = title.contains("Stuck") || title.contains("Follow-Up") || title.contains("Due in")
-                val isActuallyCritical = isCritical && !isMedium
+            if (alert != null) {
+                title = alert.title
+                body = alert.body
+                val isActuallyCritical = alert.severity == AlertSeverity.CRITICAL
+                val isMedium = alert.severity == AlertSeverity.MEDIUM
 
                 // Never let an earlier non-critical snooze silence an escalated critical alert.
                 if (!isActuallyCritical && notificationStateRepo.isSnoozed(job.jobId)) {
@@ -321,13 +351,9 @@ class NotificationWorker @AssistedInject constructor(
                 val jobNotificationId = (JOB_NOTIF_BASE + (job.jobId % 100_000L)).toInt()
                 if (sendNotification(notificationManager, jobNotificationId, job.jobId, title, body)) {
                     notificationStateRepo.incrementCount(job.jobId)
-                    qualifyingJobsCount++
                 }
             }
         }
-
-        // Set badge count if possible
-        updateBadgeCount(qualifyingJobsCount, manager = notificationManager)
 
         // Parts order check loop
         val pendingParts = partsOrderRepo.getAllPendingStates()
@@ -591,17 +617,8 @@ class NotificationWorker @AssistedInject constructor(
                 NotificationManager.IMPORTANCE_HIGH
             )
             channel.description = "Smart alerts for overdue or inactive jobs"
+            channel.setShowBadge(true)
             manager.createNotificationChannel(channel)
-        }
-    }
-
-    private fun updateBadgeCount(count: Int, manager: NotificationManager) {
-        // Fallback to NotificationChannel badge configuration if ShortcutBadger isn't used
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = manager.getNotificationChannel("job_alerts")
-            if (channel != null) {
-                channel.setShowBadge(true)
-            }
         }
     }
 

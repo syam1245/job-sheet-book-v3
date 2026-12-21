@@ -21,7 +21,11 @@ service cloud.firestore {
 
     // Customers and their job event subcollections.
     match /customers/{phone} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.phoneNumber is string
+        && request.resource.data.phoneNumber.size() > 0;
+      allow delete: if isSignedIn();
 
       match /job_events/{eventId} {
         allow read: if isSignedIn();
@@ -40,12 +44,21 @@ service cloud.firestore {
 
     // TechMech chip-level tracking records.
     match /chiplevel_tracker/{jobId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && (!('jobId' in request.resource.data) || (request.resource.data.jobId is int && request.resource.data.jobId > 0))
+        && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted is bool);
+      allow delete: if isSignedIn();
     }
 
     // Permanent deletion tombstones.
     match /job_deletions/{jobId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.resource.data.jobId is int
+        && request.resource.data.jobId > 0
+        && request.resource.data.deletedAt is int;
+      allow delete: if isSignedIn();
     }
 
     // Rate Book (component supplier & customer pricing).

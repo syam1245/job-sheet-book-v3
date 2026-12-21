@@ -76,9 +76,30 @@ class ChipLevelRepository @Inject constructor(
     private val prefs: SharedPreferences = context.getSharedPreferences("chiplevel_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
     private val lock = Any()
-    
-    private val _chipLevelData = MutableStateFlow<Map<Long, ChipLevelInfo>>(loadAllData())
-    val chipLevelData: StateFlow<Map<Long, ChipLevelInfo>> = _chipLevelData.asStateFlow()
+    private val tombstonesById = mutableMapOf<Long, ChipLevelInfo>()
+    @Volatile
+    private var isLoaded = false
+
+    private val _chipLevelData = MutableStateFlow<Map<Long, ChipLevelInfo>>(emptyMap())
+    private val chipLevelDataReadOnly: StateFlow<Map<Long, ChipLevelInfo>> = _chipLevelData.asStateFlow()
+    val chipLevelData: StateFlow<Map<Long, ChipLevelInfo>>
+        get() {
+            ensureLoaded()
+            return chipLevelDataReadOnly
+        }
+
+    /**
+     * Loads persisted chip-level records lazily on first access instead of synchronously
+     * in the @Singleton constructor, keeping DI graph creation and cold startup non-blocking.
+     */
+    private fun ensureLoaded() {
+        if (isLoaded) return
+        synchronized(lock) {
+            if (isLoaded) return
+            _chipLevelData.value = loadAllData()
+            isLoaded = true
+        }
+    }
 
     // NOTE: We do NOT use OnSharedPreferenceChangeListener here.
     // saveChipLevelInfo() already updates _chipLevelData in-memory directly (O(1)),
@@ -92,14 +113,18 @@ class ChipLevelRepository @Inject constructor(
 
     private fun loadAllData(): Map<Long, ChipLevelInfo> {
         val map = mutableMapOf<Long, ChipLevelInfo>()
+        tombstonesById.clear()
         prefs.all.forEach { (key, value) ->
             if (value is String) {
                 try {
                     val info = gson.fromJson(value, ChipLevelInfo::class.java)
-                    // Skip tombstone records (soft-deleted); they only exist for Firestore sync
-                    if (info != null && !info.isDeleted) {
-                        val id = key.toLongOrNull() ?: return@forEach
-                        map[id] = info
+                    val id = key.toLongOrNull() ?: return@forEach
+                    if (info != null) {
+                        if (info.isDeleted) {
+                            tombstonesById[id] = info
+                        } else {
+                            map[id] = info
+                        }
                     }
                 } catch (e: Exception) {
                     // Ignore malformed JSON
@@ -110,14 +135,16 @@ class ChipLevelRepository @Inject constructor(
     }
 
     fun saveChipLevelInfo(info: ChipLevelInfo, preserveLastModified: Boolean = false): ChipLevelInfo {
+        ensureLoaded()
         synchronized(lock) {
             val updatedInfo = if (preserveLastModified) {
+                com.example.jobsheetbook.data.sync.MonotonicTimestamp.observe(info.lastSyncUpdate)
                 // Keep the cloud version when importing. This timestamp is used for
                 // conflict resolution, so replacing it with the local receipt time
                 // can make an older payload appear newer than a real remote edit.
                 info
             } else {
-                val now = System.currentTimeMillis()
+                val now = com.example.jobsheetbook.data.sync.MonotonicTimestamp.next()
                 info.copy(lastModified = now, lastSyncUpdate = now)
             }
             val json = gson.toJson(updatedInfo)
@@ -125,8 +152,10 @@ class ChipLevelRepository @Inject constructor(
             val currentMap = _chipLevelData.value.toMutableMap()
             if (updatedInfo.isDeleted) {
                 currentMap.remove(updatedInfo.jobId)
+                tombstonesById[updatedInfo.jobId] = updatedInfo
             } else {
                 currentMap[updatedInfo.jobId] = updatedInfo
+                tombstonesById.remove(updatedInfo.jobId)
             }
             _chipLevelData.value = currentMap
             return updatedInfo
@@ -134,27 +163,32 @@ class ChipLevelRepository @Inject constructor(
     }
 
     fun getChipLevelInfo(jobId: Long): ChipLevelInfo? {
+        ensureLoaded()
         return _chipLevelData.value[jobId]
     }
 
     fun deleteAllRecords() {
         synchronized(lock) {
             prefs.edit().clear().apply()
+            tombstonesById.clear()
             _chipLevelData.value = emptyMap()
+            isLoaded = true
         }
     }
 
     fun deleteChipLevelInfo(jobId: Long) {
+        ensureLoaded()
         synchronized(lock) {
             // Write a tombstone to SharedPreferences so uploadChipLevel() can push isDeleted=true
             // to Firestore. This prevents the record from being re-inserted during the next sync.
-            val now = System.currentTimeMillis()
-            val existing = _chipLevelData.value[jobId] ?: readStoredRecord(jobId)
+            val now = com.example.jobsheetbook.data.sync.MonotonicTimestamp.next()
+            val existing = _chipLevelData.value[jobId] ?: tombstonesById[jobId] ?: readStoredRecord(jobId)
             val tombstone = (existing ?: ChipLevelInfo(jobId = jobId, tmJobId = "", workDone = ""))
                 .copy(isDeleted = true, lastModified = now, lastSyncUpdate = now)
             val json = gson.toJson(tombstone)
             prefs.edit().putString(jobId.toString(), json).apply()
-            // Remove from the in-memory map so the UI no longer shows the deleted record
+            // Remove from the in-memory active map and track in tombstone cache
+            tombstonesById[jobId] = tombstone
             val currentMap = _chipLevelData.value.toMutableMap()
             currentMap.remove(jobId)
             _chipLevelData.value = currentMap
@@ -166,8 +200,10 @@ class ChipLevelRepository @Inject constructor(
      * any existing metadata so sync does not re-stamp or re-upload a blanked record.
      */
     fun applyRemoteDeletion(remoteInfo: ChipLevelInfo) {
+        ensureLoaded()
         synchronized(lock) {
-            val existing = _chipLevelData.value[remoteInfo.jobId] ?: readStoredRecord(remoteInfo.jobId)
+            com.example.jobsheetbook.data.sync.MonotonicTimestamp.observe(remoteInfo.lastSyncUpdate)
+            val existing = _chipLevelData.value[remoteInfo.jobId] ?: tombstonesById[remoteInfo.jobId] ?: readStoredRecord(remoteInfo.jobId)
             val tombstone = (existing ?: remoteInfo).copy(
                 tmJobId = remoteInfo.tmJobId.ifBlank { existing?.tmJobId ?: "" },
                 workDone = remoteInfo.workDone.ifBlank { existing?.workDone ?: "" },
@@ -181,6 +217,7 @@ class ChipLevelRepository @Inject constructor(
                 lastSyncUpdate = remoteInfo.lastSyncUpdate
             )
             prefs.edit().putString(remoteInfo.jobId.toString(), gson.toJson(tombstone)).apply()
+            tombstonesById[remoteInfo.jobId] = tombstone
             val currentMap = _chipLevelData.value.toMutableMap()
             currentMap.remove(remoteInfo.jobId)
             _chipLevelData.value = currentMap
@@ -197,8 +234,10 @@ class ChipLevelRepository @Inject constructor(
     }
 
     fun permanentlyDeleteChipLevelInfo(jobId: Long) {
+        ensureLoaded()
         synchronized(lock) {
             prefs.edit().remove(jobId.toString()).apply()
+            tombstonesById.remove(jobId)
             val currentMap = _chipLevelData.value.toMutableMap()
             currentMap.remove(jobId)
             _chipLevelData.value = currentMap
@@ -206,49 +245,50 @@ class ChipLevelRepository @Inject constructor(
     }
 
     /**
-     * Returns soft-deleted (tombstone) records from SharedPreferences.
+     * Returns soft-deleted (tombstone) records from the in-memory cache (no disk/JSON scan).
      * Used by FirestoreSyncManager during manual sync to ensure deletion
      * tombstones are uploaded even if the original deleteChipLevel() call
      * failed (e.g. due to no network at deletion time).
      */
-    fun getTombstones(): List<ChipLevelInfo> = synchronized(lock) {
-        val tombstones = mutableListOf<ChipLevelInfo>()
-        prefs.all.forEach { (_, value) ->
-            if (value is String) {
-                try {
-                    val info = gson.fromJson(value, ChipLevelInfo::class.java)
-                    if (info != null && info.isDeleted) {
-                        tombstones.add(info)
-                    }
-                } catch (e: Exception) { /* ignore */ }
-            }
+    fun getTombstones(): List<ChipLevelInfo> {
+        ensureLoaded()
+        return synchronized(lock) {
+            tombstonesById.values.toList()
         }
-        return tombstones
     }
 
     /**
      * Returns the highest lastModified timestamp among all chip records (including tombstones).
      * Used by syncOnce() to query only modified chip records.
      */
-    fun getMaxLastModified(): Long = synchronized(lock) {
-        val activeMax = _chipLevelData.value.values.maxOfOrNull { it.lastModified } ?: 0L
-        val tombstoneMax = getTombstones().maxOfOrNull { it.lastModified } ?: 0L
-        maxOf(activeMax, tombstoneMax)
+    fun getMaxLastModified(): Long {
+        ensureLoaded()
+        return synchronized(lock) {
+            val activeMax = _chipLevelData.value.values.maxOfOrNull { it.lastModified } ?: 0L
+            val tombstoneMax = tombstonesById.values.maxOfOrNull { it.lastModified } ?: 0L
+            maxOf(activeMax, tombstoneMax)
+        }
     }
 
     /**
      * Returns all chip records (including soft-delete tombstones) modified after the given timestamp.
      * Used by performFullManualSync() to only upload locally modified records.
      */
-    fun getChipRecordsModifiedSince(since: Long): List<ChipLevelInfo> = synchronized(lock) {
-        val active = _chipLevelData.value.values.filter { it.lastModified > since }
-        val tombstones = getTombstones().filter { it.lastModified > since }
-        active + tombstones
+    fun getChipRecordsModifiedSince(since: Long): List<ChipLevelInfo> {
+        ensureLoaded()
+        return synchronized(lock) {
+            val active = _chipLevelData.value.values.filter { it.lastModified > since }
+            val tombstones = tombstonesById.values.filter { it.lastModified > since }
+            active + tombstones
+        }
     }
 
     /** Returns every local record, including tombstones, for a full integrity sync. */
-    fun getAllRecords(): List<ChipLevelInfo> = synchronized(lock) {
-        _chipLevelData.value.values.toList() + getTombstones()
+    fun getAllRecords(): List<ChipLevelInfo> {
+        ensureLoaded()
+        return synchronized(lock) {
+            _chipLevelData.value.values.toList() + tombstonesById.values.toList()
+        }
     }
 }
 

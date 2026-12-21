@@ -8,6 +8,7 @@ import com.example.jobsheetbook.data.local.dao.SyncOutboxDao
 import com.example.jobsheetbook.data.local.entities.ComponentRateEntity
 import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
+import com.example.jobsheetbook.data.sync.MonotonicTimestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
@@ -60,7 +61,7 @@ class RateBookRepository @Inject constructor(
             customerPrice = customerPrice?.coerceAtLeast(0),
             supplier = supplier.trim(),
             notes = notes.trim(),
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = MonotonicTimestamp.next(),
             isDeleted = false
         )
         appDatabase.withTransaction {
@@ -79,7 +80,7 @@ class RateBookRepository @Inject constructor(
     }
 
     suspend fun deleteRate(id: String) {
-        val now = System.currentTimeMillis()
+        val now = MonotonicTimestamp.next()
         val deletedRate = appDatabase.withTransaction {
             val existing = componentRateDao.getRateById(id)
             componentRateDao.softDeleteRate(id, now)
@@ -109,7 +110,7 @@ class RateBookRepository @Inject constructor(
             accountsCost = rate.accountsCost.coerceAtLeast(0),
             customerPrice = rate.customerPrice?.coerceAtLeast(0),
             isDeleted = false,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = MonotonicTimestamp.next()
         )
         appDatabase.withTransaction {
             componentRateDao.upsertRate(restored)

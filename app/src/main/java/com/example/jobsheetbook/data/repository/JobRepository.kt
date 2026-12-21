@@ -21,6 +21,7 @@ import android.database.sqlite.SQLiteConstraintException
 import com.example.jobsheetbook.data.mappers.toDomain
 import com.example.jobsheetbook.data.mappers.toEntity
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
+import com.example.jobsheetbook.data.sync.MonotonicTimestamp
 import com.example.jobsheetbook.data.sync.SyncPreferences
 import com.example.jobsheetbook.data.sync.SyncResult
 import com.example.jobsheetbook.domain.models.Job
@@ -82,13 +83,13 @@ class JobRepository @Inject constructor(
     fun getOneMonthCutoff(): Long = _oneMonthCutoff
 
     fun getJobsFromDateOrActive(cutoffMs: Long): Flow<List<Job>> =
-        jobDao.getAllJobsFromDateOrActive(cutoffMs).map { list -> list.map { it.toDomain() } }
+        jobDao.getAllJobsFromDateOrActive(cutoffMs).map { list -> list.map { it.toDomain(includePassword = false) } }
 
     fun getPagedActiveJobs(): Flow<PagingData<Job>> {
         return Pager(
             config = PagingConfig(pageSize = 20, prefetchDistance = 5, enablePlaceholders = false, maxSize = 100),
             pagingSourceFactory = { jobDao.getActiveJobsPaging() }
-        ).flow.map { pagingData -> pagingData.map { it.toDomain() } }
+        ).flow.map { pagingData -> pagingData.map { it.toDomain(includePassword = false) } }
     }
 
     private fun currentDayFlow(): Flow<Unit> = flow {
@@ -137,7 +138,7 @@ class JobRepository @Inject constructor(
                     jobDao.getAllNonDeletedJobsPaging()
                 }
             }
-        ).flow.map { pagingData -> pagingData.map { it.toDomain() } }
+        ).flow.map { pagingData -> pagingData.map { it.toDomain(includePassword = false) } }
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -149,7 +150,16 @@ class JobRepository @Inject constructor(
     fun getStatusCount(status: String): Flow<Int> = jobDao.getStatusCount(status)
     fun getTotalJobsCount(): Flow<Int> = jobDao.getTotalJobsCount()
     fun getActiveJobsCount(): Flow<Int> = jobDao.getActiveJobsCount()
-    fun getAllJobs(): Flow<List<Job>> = jobDao.getAllJobs().map { list -> list.map { it.toDomain() } }
+    fun getAllJobs(): Flow<List<Job>> = jobDao.getAllJobs().map { list -> list.map { it.toDomain(includePassword = false) } }
+
+    fun getJobsForTracker(jobIds: Set<Long>): Flow<List<Job>> {
+        val source = when {
+            jobIds.isEmpty() -> jobDao.getChipLevelOnlyJobs()
+            jobIds.size > 450 -> jobDao.getAllJobs()
+            else -> jobDao.getJobsForTracker(jobIds.toList())
+        }
+        return source.map { list -> list.map { it.toDomain(includePassword = false) } }
+    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getJobsWithLimit(query: String = "", status: String? = null, limit: Int = 20): Flow<List<Job>> =
@@ -159,7 +169,7 @@ class JobRepository @Inject constructor(
             val ninetyDaysAgo = ninetyDaysAgoMillis()
             val (tomorrowStart, thirdDayStart) = urgentDateBounds()
             jobDao.getJobsWithLimit(trimmedQuery, effectiveStatus, limit, ninetyDaysAgo, tomorrowStart, thirdDayStart)
-                .map { list -> list.map { it.toDomain() } }
+                .map { list -> list.map { it.toDomain(includePassword = false) } }
         }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -203,14 +213,14 @@ class JobRepository @Inject constructor(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getOverdueJobs(): Flow<List<Job>> =
         currentDayFlow().flatMapLatest {
-            jobDao.getOverdueJobs(startOfTodayMillis()).map { list -> list.map { it.toDomain() } }
+            jobDao.getOverdueJobs(startOfTodayMillis()).map { list -> list.map { it.toDomain(includePassword = false) } }
         }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getUrgentJobs(): Flow<List<Job>> =
         currentDayFlow().flatMapLatest {
             val (tomorrowStart, thirdDayStart) = urgentDateBounds()
-            jobDao.getUrgentJobs(tomorrowStart, thirdDayStart).map { list -> list.map { it.toDomain() } }
+            jobDao.getUrgentJobs(tomorrowStart, thirdDayStart).map { list -> list.map { it.toDomain(includePassword = false) } }
         }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -245,7 +255,7 @@ class JobRepository @Inject constructor(
             }
             if (!shouldSave) return@withTransaction null
 
-            val updated = normalizedCustomer.copy(lastModified = System.currentTimeMillis())
+            val updated = normalizedCustomer.copy(lastModified = MonotonicTimestamp.next())
             customerDao.insertCustomer(updated)
             syncOutboxDao.upsert(
                 SyncOutboxEntity(
@@ -268,7 +278,7 @@ class JobRepository @Inject constructor(
 
     suspend fun saveJob(job: Job): Long {
         val jobEntity = job.toEntity()
-        val now = System.currentTimeMillis()
+        val now = MonotonicTimestamp.next()
         val updatedJob = jobEntity.copy(lastModified = now)
         val insertedId = appDatabase.withTransaction {
             if (jobDeletionDao.isPermanentlyDeleted(updatedJob.jobId)) {
@@ -340,7 +350,7 @@ class JobRepository @Inject constructor(
                 }
             }
 
-            val updatedJob = effectiveNormalizedJob.copy(lastModified = System.currentTimeMillis())
+            val updatedJob = effectiveNormalizedJob.copy(lastModified = MonotonicTimestamp.next())
             jobDao.updateJob(updatedJob)
             syncOutboxDao.upsert(
                 SyncOutboxEntity(
@@ -351,7 +361,20 @@ class JobRepository @Inject constructor(
                 )
             )
             val eventsToMigrate = if (existingJob != null && existingJob.customerPhone != updatedJob.customerPhone) {
-                jobEventDao.getAllEventsForJobIncludingDeleted(updatedJob.jobId)
+                jobEventDao.getAllEventsForJobIncludingDeleted(updatedJob.jobId).also { events ->
+                    if (events.isNotEmpty()) {
+                        syncOutboxDao.upsertAll(
+                            events.map { event ->
+                                SyncOutboxEntity(
+                                    outboxKey = SyncOutboxEntity.eventKey(event.eventId),
+                                    entityType = SyncOutboxEntity.TYPE_EVENT,
+                                    entityId = event.eventId,
+                                    updatedAt = event.lastModified
+                                )
+                            }
+                        )
+                    }
+                }
             } else {
                 emptyList()
             }
@@ -373,7 +396,7 @@ class JobRepository @Inject constructor(
     }
 
     suspend fun deleteJob(jobId: Long) {
-        val timestamp = System.currentTimeMillis()
+        val timestamp = MonotonicTimestamp.next()
         val (jobToSync, deletedEvents) = appDatabase.withTransaction {
             val existingJob = jobDao.getJobByIdIncludingDeleted(jobId)
             val events = jobEventDao.getAllEventsForJobIncludingDeleted(jobId)
@@ -432,10 +455,10 @@ class JobRepository @Inject constructor(
         jobDeletionDao.isPermanentlyDeleted(jobId)
 
     fun getDeletedJobs(query: String): Flow<List<Job>> =
-        jobDao.searchDeletedJobs(query.trim()).map { jobs -> jobs.map { it.toDomain() } }
+        jobDao.searchDeletedJobs(query.trim()).map { jobs -> jobs.map { it.toDomain(includePassword = false) } }
 
     suspend fun restoreDeletedJob(jobId: Long): Boolean {
-        val timestamp = System.currentTimeMillis()
+        val timestamp = MonotonicTimestamp.next()
         val (restoredJob, restoredEvents) = appDatabase.withTransaction {
             if (jobDeletionDao.isPermanentlyDeleted(jobId)) return@withTransaction null
             val job = jobDao.getJobByIdIncludingDeleted(jobId)?.takeIf { it.isDeleted } ?: return@withTransaction null
@@ -479,7 +502,7 @@ class JobRepository @Inject constructor(
     suspend fun permanentlyDeleteJob(jobId: Long): Boolean {
         // Persist the tombstone before removing local rows. It remains available to sync
         // even if the process stops or Firestore is unavailable during deletion.
-        val deletedAt = System.currentTimeMillis()
+        val deletedAt = MonotonicTimestamp.next()
         appDatabase.withTransaction {
             jobDeletionDao.upsert(JobDeletionEntity(jobId = jobId, deletedAt = deletedAt))
             jobDao.deleteJobPermanently(jobId)
@@ -576,7 +599,7 @@ class JobRepository @Inject constructor(
     }
 
     suspend fun insertEvent(event: JobEventEntity) {
-        val updatedEvent = event.copy(lastModified = System.currentTimeMillis())
+        val updatedEvent = event.copy(lastModified = MonotonicTimestamp.next())
         appDatabase.withTransaction {
             jobEventDao.insertEvent(updatedEvent)
             syncOutboxDao.upsert(
@@ -592,6 +615,16 @@ class JobRepository @Inject constructor(
     }
 
     val lastSyncTime: StateFlow<Long?> = syncManager.lastSyncTime
+
+    fun cancelPendingSyncWork() {
+        try {
+            val wm = androidx.work.WorkManager.getInstance(context)
+            wm.cancelUniqueWork("sync_on_launch")
+            wm.cancelUniqueWork("sync_after_archive")
+        } catch (e: Exception) {
+            android.util.Log.w("JobRepository", "Could not cancel pending sync work", e)
+        }
+    }
 
     suspend fun wipeCloudData() {
         syncManager.wipeCloudData()

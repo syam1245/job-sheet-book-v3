@@ -8,6 +8,7 @@ import com.example.jobsheetbook.data.local.dao.WorkDayDao
 import com.example.jobsheetbook.data.local.entities.SyncOutboxEntity
 import com.example.jobsheetbook.data.local.entities.WorkDayEntity
 import com.example.jobsheetbook.data.sync.FirestoreSyncManager
+import com.example.jobsheetbook.data.sync.MonotonicTimestamp
 import com.example.jobsheetbook.domain.workday.WorkDayAnalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -43,7 +44,7 @@ class WorkDayRepository @Inject constructor(
             dateKey = dateKey,
             status = status,
             note = note.trim(),
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = MonotonicTimestamp.next(),
             isDeleted = false
         )
         appDatabase.withTransaction {
@@ -74,7 +75,7 @@ class WorkDayRepository @Inject constructor(
 
     suspend fun markAllNoJobsWorking(dateKeys: List<String>) {
         if (dateKeys.isEmpty()) return
-        val now = System.currentTimeMillis()
+        val now = MonotonicTimestamp.next()
         val entities = dateKeys.distinct().map { key ->
             requireValidDateKey(key)
             WorkDayEntity(
@@ -109,7 +110,7 @@ class WorkDayRepository @Inject constructor(
 
     suspend fun clearWorkDay(dateKey: String) {
         requireValidDateKey(dateKey)
-        val now = System.currentTimeMillis()
+        val now = MonotonicTimestamp.next()
         val deleted = appDatabase.withTransaction {
             val existing = workDayDao.getWorkDayByDateKey(dateKey)
             workDayDao.softDeleteWorkDay(dateKey, now)

@@ -646,9 +646,18 @@ fun SettingsScreen(
                     scopeOptions = listOf("Active Customers", "All Customers"),
                     formatOptions = listOf("CSV", "JSON"),
                     onExport = { scope, format ->
-                        viewModel.exportCustomerList(scope, format) { file ->
-                            shareExportedFile(context, file, format)
-                        }
+                        viewModel.exportCustomerList(
+                            scope = scope,
+                            format = format,
+                            onComplete = { file ->
+                                shareExportedFile(context, file, format)
+                            },
+                            onError = { errorMsg ->
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(errorMsg)
+                                }
+                            }
+                        )
                         showCustomerExportDialog = false
                     },
                     onDismiss = { showCustomerExportDialog = false }

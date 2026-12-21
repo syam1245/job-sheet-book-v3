@@ -603,7 +603,7 @@ class JobViewModelTest {
         viewModel.onCustomerPhoneChange("12345")
         assertTrue(viewModel.jobFormUiState.value.isQuickMode)
 
-        coEvery { repository.peekNextJobId() } returns 123L
+        coEvery { repository.peekNextDisplayJobId(any()) } returns "D-00123"
         viewModel.resetForm()
         advanceUntilIdle()
 

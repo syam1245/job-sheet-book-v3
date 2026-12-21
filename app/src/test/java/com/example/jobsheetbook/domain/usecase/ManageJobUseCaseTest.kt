@@ -40,7 +40,7 @@ class ManageJobUseCaseTest {
 
         coVerify(exactly = 1) { jobRepository.deleteJob(10L) }
         verify(exactly = 0) { chipLevelRepo.deleteChipLevelInfo(any()) }
-        coVerify(exactly = 0) { syncManager.deleteChipLevel(any()) }
+        coVerify(exactly = 0) { syncManager.deleteChipLevel(any(), any(), any()) }
     }
 
     @Test
@@ -53,7 +53,7 @@ class ManageJobUseCaseTest {
         coVerify(exactly = 1) { jobRepository.deleteJob(20L) }
         verify(exactly = 1) { chipLevelRepo.deleteChipLevelInfo(20L) }
         coVerify(exactly = 1) { jobRepository.enqueueChipDelete(20L) }
-        coVerify(exactly = 1) { syncManager.deleteChipLevel(20L, enqueueOutbox = false) }
+        coVerify(exactly = 1) { syncManager.deleteChipLevel(20L, enqueueOutbox = false, deletedAt = any()) }
     }
 
     private fun sampleJob(jobId: Long, remarks: String, status: JobStatus = JobStatus.RECEIVED) = Job(

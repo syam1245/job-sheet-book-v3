@@ -214,7 +214,7 @@ class FirestoreSyncManager @Inject constructor(
                     SyncOutboxEntity.TYPE_CHIP_DELETE -> {
                         val jobId = item.entityId.toLongOrNull()
                         if (jobId != null) {
-                            deleteChipLevel(jobId, enqueueOutbox = false)
+                            deleteChipLevel(jobId, enqueueOutbox = false, deletedAt = item.updatedAt)
                         } else {
                             syncOutboxDao.deleteByKey(item.outboxKey)
                         }
@@ -435,6 +435,7 @@ class FirestoreSyncManager @Inject constructor(
                         deletedRemoteJobs.add(doc.reference)
                         continue
                     }
+                    MonotonicTimestamp.observe(remoteJob.lastModified)
                     remoteJobsMap[remoteJob.jobId] = remoteJob
                 } catch (e: CancellationException) {
                     throw e
@@ -509,6 +510,7 @@ class FirestoreSyncManager @Inject constructor(
                 try {
                     val remoteCustomer = CustomerEntity.fromMap(data)
                     if (remoteCustomer.phoneNumber.isBlank()) continue
+                    MonotonicTimestamp.observe(remoteCustomer.lastModified)
                     remoteCustomersMap[remoteCustomer.phoneNumber] = remoteCustomer
                 } catch (e: CancellationException) {
                     throw e
@@ -581,6 +583,7 @@ class FirestoreSyncManager @Inject constructor(
                             deletedRemoteChipRecords.add(doc.reference)
                             continue
                         }
+                        MonotonicTimestamp.observe(remoteInfo.lastSyncUpdate)
                         remoteChipMap[remoteInfo.jobId] = remoteInfo
                         val localInfo = localChipMap[remoteInfo.jobId]
                         if (localInfo == null || remoteInfo.lastSyncUpdate > localInfo.lastSyncUpdate) {
@@ -655,13 +658,14 @@ class FirestoreSyncManager @Inject constructor(
                 val remoteRefByEventId = mutableMapOf<String, com.google.firebase.firestore.DocumentReference>()
                 val eventsToInsert = mutableListOf<JobEventEntity>()
                 val deletedRemoteEvents = mutableListOf<com.google.firebase.firestore.DocumentReference>()
-                var eventsSynced = 0
+                val jobPhoneCache = mutableMapOf<Long, String>()
                 var earliestFailedEventTs: Timestamp? = null
 
                 for (doc in remoteEventsSnap.documents) {
                     val data = doc.data ?: continue
                     try {
                         val remoteEvent = JobEventEntity.fromMap(data, doc.id)
+                        MonotonicTimestamp.observe(remoteEvent.lastModified)
                         if (remoteEvent.jobId in permanentlyDeletedIds || remoteEvent.jobId in latestDeletedIdsForEvents) {
                             deletedRemoteEvents.add(doc.reference)
                             continue
@@ -676,8 +680,10 @@ class FirestoreSyncManager @Inject constructor(
                             remoteRefByEventId[remoteEvent.eventId] = doc.reference
                         } else if (remoteEvent.lastModified == existing.lastModified) {
                             // Prefer the copy under the job's current customer phone subcollection on ties.
-                            val jobPhone = jobDao.getJobByIdIncludingDeleted(remoteEvent.jobId)
-                                ?.customerPhone?.takeIf { it.isNotBlank() } ?: "orphans"
+                            val jobPhone = jobPhoneCache.getOrPut(remoteEvent.jobId) {
+                                jobDao.getJobByIdIncludingDeleted(remoteEvent.jobId)
+                                    ?.customerPhone?.takeIf { isValidFirestoreDocId(it) } ?: "orphans"
+                            }
                             val currentParent = doc.reference.parent?.parent?.id
                             if (currentParent == jobPhone) {
                                 remoteRefByEventId[remoteEvent.eventId]?.let { deletedRemoteEvents.add(it) }
@@ -748,6 +754,7 @@ class FirestoreSyncManager @Inject constructor(
                     val data = doc.data ?: continue
                     try {
                         val remoteRate = ComponentRateEntity.fromMap(data, doc.id)
+                        MonotonicTimestamp.observe(remoteRate.updatedAt)
                         remoteRatesMap[remoteRate.id] = remoteRate
                     } catch (e: CancellationException) {
                         throw e
@@ -817,6 +824,7 @@ class FirestoreSyncManager @Inject constructor(
                     val data = doc.data ?: continue
                     try {
                         val remoteWorkDay = WorkDayEntity.fromMap(data, doc.id)
+                        MonotonicTimestamp.observe(remoteWorkDay.updatedAt)
                         remoteWorkDaysMap[remoteWorkDay.dateKey] = remoteWorkDay
                     } catch (e: CancellationException) {
                         throw e
@@ -991,6 +999,9 @@ class FirestoreSyncManager @Inject constructor(
             } else {
                 Long.MIN_VALUE
             }
+            if (remoteTs != Long.MIN_VALUE) {
+                MonotonicTimestamp.observe(remoteTs)
+            }
             if (remoteTs > localTimestamp) {
                 return@runTransaction false
             }
@@ -1030,8 +1041,20 @@ class FirestoreSyncManager @Inject constructor(
         }
     }
 
+    private fun isValidFirestoreDocId(id: String): Boolean {
+        if (id.isBlank() || id == "." || id == ".." || id.contains('/')) return false
+        return id.toByteArray(Charsets.UTF_8).size <= 1500
+    }
+
+    private fun safeCustomerDocId(phone: String?): String =
+        phone?.takeIf { isValidFirestoreDocId(it) } ?: "orphans"
+
     suspend fun uploadCustomer(customer: CustomerEntity) {
-        if (customer.phoneNumber.isBlank()) return
+        if (!isValidFirestoreDocId(customer.phoneNumber)) {
+            Log.w(TAG, "Skipping customer upload with invalid Firestore document ID")
+            syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.customerKey(customer.phoneNumber), customer.lastModified)
+            return
+        }
         try {
             authManager.ensureSignedIn()
             val docRef = firestore.collection("customers").document(customer.phoneNumber)
@@ -1058,8 +1081,8 @@ class FirestoreSyncManager @Inject constructor(
         newCustomerPhone: String,
         events: List<JobEventEntity>
     ) {
-        val oldDocId = oldCustomerPhone.takeIf { it.isNotBlank() } ?: "orphans"
-        val newDocId = newCustomerPhone.takeIf { it.isNotBlank() } ?: "orphans"
+        val oldDocId = safeCustomerDocId(oldCustomerPhone)
+        val newDocId = safeCustomerDocId(newCustomerPhone)
         if (oldDocId == newDocId || events.isEmpty()) return
         withContext(Dispatchers.IO) {
             try {
@@ -1102,7 +1125,7 @@ class FirestoreSyncManager @Inject constructor(
                 // Include soft-deleted jobs so event tombstones stay in the same
                 // customer subcollection as their original cloud records.
                 val job = jobDao.getJobByIdIncludingDeleted(event.jobId)
-                val customerPhone = job?.customerPhone?.takeIf { it.isNotBlank() } ?: "orphans"
+                val customerPhone = safeCustomerDocId(job?.customerPhone)
                 val docRef = firestore.collection("customers").document(customerPhone)
                     .collection("job_events").document(event.eventId)
                 writeIfNotOlder(
@@ -1184,33 +1207,42 @@ class FirestoreSyncManager @Inject constructor(
         }
     }
 
-    suspend fun deleteChipLevel(jobId: Long, enqueueOutbox: Boolean = true) {
-        val now = System.currentTimeMillis()
+    suspend fun deleteChipLevel(
+        jobId: Long,
+        enqueueOutbox: Boolean = true,
+        deletedAt: Long = System.currentTimeMillis()
+    ) {
         if (enqueueOutbox) {
             syncOutboxDao.upsert(
                 SyncOutboxEntity(
                     outboxKey = SyncOutboxEntity.chipDeleteKey(jobId),
                     entityType = SyncOutboxEntity.TYPE_CHIP_DELETE,
                     entityId = jobId.toString(),
-                    updatedAt = now
+                    updatedAt = deletedAt
                 )
             )
         }
         try {
             authManager.ensureSignedIn()
-            // Soft-delete: set isDeleted=true so other devices see the tombstone on next sync
-            // and skip the record, instead of re-inserting it from their local copy.
-            firestore.collection("chiplevel_tracker").document(jobId.toString())
-                .set(
-                    mapOf(
-                        "isDeleted" to true,
-                        "lastModified" to now,
-                        "lastSyncUpdate" to now,
-                        FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp()
-                    ),
-                    SetOptions.merge()
-                ).await()
-            syncOutboxDao.deleteByKey(SyncOutboxEntity.chipDeleteKey(jobId))
+            // Soft-delete conditionally so a delayed/retried tombstone cannot overwrite a newer remote edit.
+            val docRef = firestore.collection("chiplevel_tracker").document(jobId.toString())
+            val wrote = writeIfNotOlder(
+                docRef = docRef,
+                timestampField = "lastSyncUpdate",
+                localTimestamp = deletedAt,
+                payload = mapOf(
+                    "isDeleted" to true,
+                    "lastModified" to deletedAt,
+                    "lastSyncUpdate" to deletedAt,
+                    FIELD_CLOUD_UPDATED_AT to FieldValue.serverTimestamp()
+                )
+            )
+            if (!wrote) {
+                Log.d(TAG, "Skipped stale chip-level delete for job $jobId; cloud version is newer")
+            }
+            syncOutboxDao.deleteIfNotNewer(SyncOutboxEntity.chipDeleteKey(jobId), deletedAt)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Delete ChipLevel Fail", e)
             throw e

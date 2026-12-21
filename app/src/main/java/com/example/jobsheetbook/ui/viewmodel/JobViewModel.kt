@@ -430,11 +430,13 @@ class JobViewModel @Inject constructor(
             val cutoff = System.currentTimeMillis() - (365L * 24 * 60 * 60 * 1000)
             repository.unarchiveRecentDelivered(cutoff)
 
-            val jobs = repository.getAllJobs().first()
-            jobs.filter { it.rawStatus.equals("Sent Out", ignoreCase = true) || it.rawStatus.equals("Returned - Awaiting Delivery", ignoreCase = true) }
-                .forEach { job ->
-                    manageJobUseCase.updateJob(job.copy(status = JobStatus.CHIP_LEVEL, rawStatus = "Chip-Level"))
-                }
+            if (legacyCount > 0) {
+                val jobs = repository.getAllJobs().first()
+                jobs.filter { it.rawStatus.equals("Sent Out", ignoreCase = true) || it.rawStatus.equals("Returned - Awaiting Delivery", ignoreCase = true) }
+                    .forEach { job ->
+                        manageJobUseCase.updateJob(job.copy(status = JobStatus.CHIP_LEVEL, rawStatus = "Chip-Level"))
+                    }
+            }
             notificationStateRepo.markMigrationComplete(2)
         } catch (e: Exception) {
             android.util.Log.e("JobViewModel", "Error in migration 2 cleanup", e)
@@ -956,7 +958,7 @@ class JobViewModel @Inject constructor(
         return repository.getEventsForJob(jobId)
     }
 
-    fun getJobPreviewUiState(jobId: Long, partsTrigger: Int = 0): Flow<JobPreviewUiState> {
+    fun getJobPreviewUiState(jobId: Long): Flow<JobPreviewUiState> {
         return combine(
             getJobByIdFlow(jobId),
             getJobEvents(jobId),
@@ -1408,9 +1410,9 @@ class JobViewModel @Inject constructor(
     }
 
     fun getPartsStateFlow(jobId: Long): Flow<PartsOrderState?> {
-        return flow {
-            emit(partsOrderRepo.getState(jobId))
-        }.flowOn(kotlinx.coroutines.Dispatchers.IO)
+        return partsOrderRepo.partsData
+            .map { it[jobId] }
+            .distinctUntilChanged()
     }
 
     override fun onCleared() {
@@ -1457,11 +1459,18 @@ class JobViewModel @Inject constructor(
             activeSyncCount.incrementAndGet()
             _isSyncing.value = true
             try {
+                val backupScope = dataExportManager.readBackupScope(file)
+                if (backupScope == ExportScope.ACTIVE_ONLY.name.lowercase(Locale.ROOT)) {
+                    withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onError("Cannot restore from an 'Active Only' backup because it would erase historical cloud jobs. Please select a Full History backup.")
+                    }
+                    return@launchSafe
+                }
+                repository.cancelPendingSyncWork()
                 val restored = dataExportManager.restoreDatabase(file)
                 if (restored) {
-                    // Wipe the cloud data completely, then trigger a full resync to push restored data
-                    repository.wipeCloudData()
-
+                    // Push restored records first without wiping cloud upfront, so a network failure
+                    // or crash mid-restore can never leave Firestore empty.
                     val syncResult = try {
                         val result = repository.performFullResync()
                         _syncResult.value = result
@@ -1499,13 +1508,27 @@ class JobViewModel @Inject constructor(
         }
     }
 
-    fun exportCustomerList(scope: String, format: String, onComplete: (java.io.File) -> Unit) {
+    fun exportCustomerList(
+        scope: String,
+        format: String,
+        onComplete: (java.io.File) -> Unit,
+        onError: (String) -> Unit = {}
+    ) {
         launchSafe {
-            val customerScope = if (scope == "Active Customers") CustomerScope.ACTIVE_ONLY else CustomerScope.ALL
-            val exportFormat = if (format == "JSON") ExportFormat.JSON else ExportFormat.CSV
-            val file = dataExportManager.exportCustomerList(customerScope, exportFormat)
-            withContext(kotlinx.coroutines.Dispatchers.Main) {
-                onComplete(file)
+            try {
+                val customerScope = if (scope == "Active Customers") CustomerScope.ACTIVE_ONLY else CustomerScope.ALL
+                val exportFormat = if (format == "JSON") ExportFormat.JSON else ExportFormat.CSV
+                val file = dataExportManager.exportCustomerList(customerScope, exportFormat)
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onComplete(file)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("JobViewModel", "Customer export failed", e)
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onError("Customer export failed: ${e.message}")
+                }
             }
         }
     }
@@ -1517,6 +1540,8 @@ class JobViewModel @Inject constructor(
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     onComplete(dbPath)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     onError(e.localizedMessage ?: "Failed to save database snapshot")

@@ -89,7 +89,7 @@ data class JobEntity(
     val finalCostManualOverride: Boolean = false
 ) {
     val displayId: String
-        get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format("D-%05d", jobId)
+        get() = if (!displayJobId.isNullOrBlank()) displayJobId else String.format(java.util.Locale.ROOT, "D-%05d", jobId)
 
     fun toMap(): Map<String, Any?> {
         return mapOf(
@@ -202,8 +202,12 @@ data class JobEntity(
                             accountsCostSnapshot = accountsCostSnapshot
                         )
                     )
-                } catch (_: Exception) {
-                    // Safe parsing: never throw on malformed element
+                } catch (e: Exception) {
+                    try {
+                        android.util.Log.w("JobEntity", "Skipped malformed line item during parse", e)
+                    } catch (_: RuntimeException) {
+                        // android.util.Log is not mocked in plain JVM unit tests.
+                    }
                 }
             }
             return result

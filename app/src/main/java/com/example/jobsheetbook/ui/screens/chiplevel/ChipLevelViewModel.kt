@@ -86,9 +86,15 @@ class ChipLevelViewModel @Inject constructor(
         }
     }
 
-    // Shared upstream flow so the full jobs table is collected and mapped once instead of twice.
+    // Shared upstream flow that queries only chip-level and tracked jobs instead of the full jobs table.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val trackerJobsFlow: Flow<List<Job>> = chipLevelRepo.chipLevelData
+        .map { it.keys }
+        .distinctUntilChanged()
+        .flatMapLatest { trackedIds -> jobRepository.getJobsForTracker(trackedIds) }
+
     private val sharedJobsAndChipData: Flow<Triple<List<Job>, Map<Long, ChipLevelInfo>, Long>> = combine(
-        jobRepository.getAllJobs(),
+        trackerJobsFlow,
         chipLevelRepo.chipLevelData,
         dailyTickFlow()
     ) { jobs, chipData, nowMs ->
@@ -99,17 +105,21 @@ class ChipLevelViewModel @Inject constructor(
         replay = 1
     )
 
-    val techMechPipelineSummary: StateFlow<TechMechPipelineSummary> = sharedJobsAndChipData.map { (jobs, chipData, nowMs) ->
-        val ninetyDaysAgo = nowMs - TRACKER_RECENT_DAYS * 24 * 60 * 60 * 1000L
-        val candidateJobs = jobs.filter { job ->
-            if (job.isDeleted) return@filter false
+    private fun buildCandidateJobs(
+        jobs: List<Job>,
+        chipData: Map<Long, ChipLevelInfo>,
+        ninetyDaysAgo: Long,
+        includeAllHistoryForSearch: Boolean = false
+    ): List<ChipLevelJobItem> {
+        val result = ArrayList<ChipLevelJobItem>()
+        for (job in jobs) {
+            if (job.isDeleted) continue
             val atTechMech = isAtTechMech(job.status)
-            if (atTechMech) {
-                true
-            } else {
-                chipData.containsKey(job.jobId) && job.lastModified >= ninetyDaysAgo
-            }
-        }.map { job ->
+            val include = atTechMech || (
+                chipData.containsKey(job.jobId) &&
+                    (includeAllHistoryForSearch || job.lastModified >= ninetyDaysAgo)
+                )
+            if (!include) continue
             val info = chipData[job.jobId] ?: ChipLevelInfo(
                 jobId = job.jobId,
                 tmJobId = "",
@@ -119,8 +129,14 @@ class ChipLevelViewModel @Inject constructor(
                 pickedUp = true,
                 pickedUpAt = job.createdAt
             )
-            ChipLevelJobItem(job, info)
+            result.add(ChipLevelJobItem(job, info))
         }
+        return result
+    }
+
+    val techMechPipelineSummary: StateFlow<TechMechPipelineSummary> = sharedJobsAndChipData.map { (jobs, chipData, nowMs) ->
+        val ninetyDaysAgo = nowMs - TRACKER_RECENT_DAYS * 24 * 60 * 60 * 1000L
+        val candidateJobs = buildCandidateJobs(jobs, chipData, ninetyDaysAgo)
 
         val atTechMechJobs = candidateJobs.filter { isAtTechMech(it.job.status) }
         val backFromTechMechJobs = candidateJobs.filter { !isAtTechMech(it.job.status) }
@@ -166,28 +182,7 @@ class ChipLevelViewModel @Inject constructor(
     ) { (jobs, chipData, nowMs), query, filter ->
         val ninetyDaysAgo = nowMs - TRACKER_RECENT_DAYS * 24 * 60 * 60 * 1000L
         val hasSearchQuery = query.isNotBlank()
-
-        val candidateJobs = jobs.filter { job ->
-            if (job.isDeleted) return@filter false
-            val atTechMech = isAtTechMech(job.status)
-            if (atTechMech) {
-                true
-            } else {
-                val hasTrackerRow = chipData.containsKey(job.jobId)
-                hasTrackerRow && (hasSearchQuery || job.lastModified >= ninetyDaysAgo)
-            }
-        }.map { job ->
-            val info = chipData[job.jobId] ?: ChipLevelInfo(
-                jobId = job.jobId,
-                tmJobId = "",
-                tmCost = 0,
-                finalCost = 0,
-                workDone = "",
-                pickedUp = true,
-                pickedUpAt = job.createdAt
-            )
-            ChipLevelJobItem(job, info)
-        }
+        val candidateJobs = buildCandidateJobs(jobs, chipData, ninetyDaysAgo, includeAllHistoryForSearch = hasSearchQuery)
 
         val filteredItems = candidateJobs.filter { item ->
             // Search logic

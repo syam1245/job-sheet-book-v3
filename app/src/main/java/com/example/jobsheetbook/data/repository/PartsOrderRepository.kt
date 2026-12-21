@@ -34,13 +34,29 @@ class PartsOrderRepository @Inject constructor(
     private val prefs: SharedPreferences = context.getSharedPreferences("parts_order_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
     private val lock = Any()
+    @Volatile
+    private var isLoaded = false
 
     // NOTE: We do NOT use OnSharedPreferenceChangeListener here.
     // saveState/clearState already update _partsData in-memory directly (O(1)),
     // so a listener that calls loadAllData() — O(N) JSON parsing — would be pure
-    // overhead. This mirrors the same pattern used in ChipLevelRepository.
-    private val _partsData = MutableStateFlow<Map<Long, PartsOrderState>>(loadAllData())
-    val partsData: StateFlow<Map<Long, PartsOrderState>> = _partsData.asStateFlow()
+    // overhead. Data is loaded lazily on first access to avoid blocking DI startup.
+    private val _partsData = MutableStateFlow<Map<Long, PartsOrderState>>(emptyMap())
+    private val partsDataReadOnly: StateFlow<Map<Long, PartsOrderState>> = _partsData.asStateFlow()
+    val partsData: StateFlow<Map<Long, PartsOrderState>>
+        get() {
+            ensureLoaded()
+            return partsDataReadOnly
+        }
+
+    private fun ensureLoaded() {
+        if (isLoaded) return
+        synchronized(lock) {
+            if (isLoaded) return
+            _partsData.value = loadAllData()
+            isLoaded = true
+        }
+    }
 
     private fun loadAllData(): Map<Long, PartsOrderState> {
         val map = mutableMapOf<Long, PartsOrderState>()
@@ -61,6 +77,7 @@ class PartsOrderRepository @Inject constructor(
     }
 
     fun saveState(state: PartsOrderState) {
+        ensureLoaded()
         synchronized(lock) {
             prefs.edit().putString("parts_${state.jobId}", gson.toJson(state)).apply()
             // O(1) in-memory update — no full re-scan
@@ -71,6 +88,7 @@ class PartsOrderRepository @Inject constructor(
     }
 
     fun getState(jobId: Long): PartsOrderState? {
+        ensureLoaded()
         return _partsData.value[jobId]
     }
 
@@ -78,10 +96,12 @@ class PartsOrderRepository @Inject constructor(
         synchronized(lock) {
             prefs.edit().clear().apply()
             _partsData.value = emptyMap()
+            isLoaded = true
         }
     }
 
     fun clearState(jobId: Long) {
+        ensureLoaded()
         synchronized(lock) {
             prefs.edit().remove("parts_$jobId").apply()
             // O(1) in-memory removal
@@ -98,6 +118,7 @@ class PartsOrderRepository @Inject constructor(
      * running every 2 hours inside NotificationWorker.
      */
     fun getAllPendingStates(): List<PartsOrderState> {
+        ensureLoaded()
         return _partsData.value.values.filter { it.orderStatus != "Cleared" }
     }
 

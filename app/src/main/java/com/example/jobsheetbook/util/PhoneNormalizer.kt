@@ -38,7 +38,7 @@ object PhoneNormalizer {
         if (startsWithPlus || cleaned.startsWith("00")) {
             val remainingDigits = if (startsWithPlus) cleaned else cleaned.removePrefix("00")
             return when {
-                remainingDigits.length in 12..13 && remainingDigits.startsWith("91") -> {
+                remainingDigits.length == 12 && remainingDigits.startsWith("91") -> {
                     Result.Valid(remainingDigits.takeLast(10))
                 }
                 remainingDigits.length in 11..15 && !remainingDigits.startsWith("91") -> {
@@ -51,7 +51,6 @@ object PhoneNormalizer {
         // Rule 4: Otherwise (no "+" and no "00"), these are the only accepted forms. Anything else is Invalid:
         return when {
             cleaned.length == 10 -> Result.Valid(cleaned)
-            cleaned.length == 11 && cleaned.startsWith("91") -> Result.Valid(cleaned.takeLast(10))
             cleaned.length == 11 && cleaned.startsWith("0") -> Result.Valid(cleaned.drop(1))
             cleaned.length == 12 && cleaned.startsWith("91") -> Result.Valid(cleaned.takeLast(10))
             cleaned.length == 13 && cleaned.startsWith("091") -> Result.Valid(cleaned.takeLast(10))

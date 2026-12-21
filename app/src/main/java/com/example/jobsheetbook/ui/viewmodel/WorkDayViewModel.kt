@@ -74,6 +74,7 @@ class WorkDayViewModel @Inject constructor(
     fun previousMonth() {
         val (y, m) = selectedYearMonth.value
         val cal = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
             set(Calendar.YEAR, y)
             set(Calendar.MONTH, m)
             add(Calendar.MONTH, -1)
@@ -84,6 +85,7 @@ class WorkDayViewModel @Inject constructor(
     fun nextMonth() {
         val (y, m) = selectedYearMonth.value
         val cal = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
             set(Calendar.YEAR, y)
             set(Calendar.MONTH, m)
             add(Calendar.MONTH, 1)
@@ -93,25 +95,49 @@ class WorkDayViewModel @Inject constructor(
 
     fun markLeave(dateKey: String, note: String = "") {
         viewModelScope.launch {
-            workDayRepository.markLeave(dateKey, note)
+            try {
+                workDayRepository.markLeave(dateKey, note)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("WorkDayViewModel", "Failed to mark leave for $dateKey", e)
+            }
         }
     }
 
     fun markNoJobsWorking(dateKey: String, note: String = "") {
         viewModelScope.launch {
-            workDayRepository.markNoJobsWorking(dateKey, note)
+            try {
+                workDayRepository.markNoJobsWorking(dateKey, note)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("WorkDayViewModel", "Failed to mark no-jobs working for $dateKey", e)
+            }
         }
     }
 
     fun markWorkedExtra(dateKey: String, note: String = "") {
         viewModelScope.launch {
-            workDayRepository.markWorkedExtra(dateKey, note)
+            try {
+                workDayRepository.markWorkedExtra(dateKey, note)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("WorkDayViewModel", "Failed to mark extra work day for $dateKey", e)
+            }
         }
     }
 
     fun clearWorkDay(dateKey: String) {
         viewModelScope.launch {
-            workDayRepository.clearWorkDay(dateKey)
+            try {
+                workDayRepository.clearWorkDay(dateKey)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("WorkDayViewModel", "Failed to clear work day for $dateKey", e)
+            }
         }
     }
 

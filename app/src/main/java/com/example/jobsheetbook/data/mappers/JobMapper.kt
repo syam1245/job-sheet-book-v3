@@ -6,7 +6,7 @@ import com.example.jobsheetbook.domain.models.Job
 import com.example.jobsheetbook.domain.models.JobStatus
 import com.example.jobsheetbook.domain.models.WALK_IN_NAME
 
-fun JobEntity.toDomain(): Job {
+fun JobEntity.toDomain(includePassword: Boolean = true): Job {
     return Job(
         jobId = this.jobId,
         customerPhone = this.customerPhone,
@@ -16,10 +16,14 @@ fun JobEntity.toDomain(): Job {
         make = this.make,
         model = this.model,
         serialNumber = this.serialNumber,
-        devicePassword = try {
-            DevicePasswordCrypto.decrypt(this.devicePassword)
-        } catch (e: Exception) {
-            android.util.Log.e("JobMapper", "Failed to decrypt device password for job ${this.jobId}", e)
+        devicePassword = if (includePassword) {
+            try {
+                DevicePasswordCrypto.decrypt(this.devicePassword)
+            } catch (e: Exception) {
+                android.util.Log.e("JobMapper", "Failed to decrypt device password for job ${this.jobId}", e)
+                ""
+            }
+        } else {
             ""
         },
         remarks = this.remarks,
@@ -50,7 +54,12 @@ fun Job.toEntity(): JobEntity {
         make = this.make,
         model = this.model,
         serialNumber = this.serialNumber,
-        devicePassword = DevicePasswordCrypto.encrypt(this.devicePassword),
+        devicePassword = try {
+            DevicePasswordCrypto.encrypt(this.devicePassword)
+        } catch (e: Exception) {
+            android.util.Log.e("JobMapper", "Failed to encrypt device password for job ${this.jobId}", e)
+            throw IllegalStateException("Unable to securely encrypt device password. Please retry.", e)
+        },
         remarks = this.remarks,
         status = if (this.status == JobStatus.UNKNOWN) this.rawStatus else this.status.value,
         imagePaths = this.imagePaths,

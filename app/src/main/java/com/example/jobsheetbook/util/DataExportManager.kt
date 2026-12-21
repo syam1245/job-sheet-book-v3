@@ -139,7 +139,7 @@ class DataExportManager @Inject constructor(
             if (job.customerPhone.isNotBlank()) "phone:${job.customerPhone}" else "walkin:${job.jobId}"
         }
 
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
         val customerList = customersMap.mapNotNull { (_, customerJobs) ->
             val validJobs = customerJobs.sortedBy { it.createdAt }
             if (validJobs.isEmpty()) return@mapNotNull null
@@ -164,31 +164,53 @@ class DataExportManager @Inject constructor(
         }.sortedBy { it["name"].toString() }
 
         val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
         val fileName = "JobSheetBook_customers_$timestamp.${format.extension}"
         val file = File(downloadsDir, fileName)
 
         if (format == ExportFormat.JSON) {
             val exportMap = mapOf(
                 "export_date" to exportTimestamp(),
-                "scope" to scope.name.lowercase(),
+                "scope" to scope.name.lowercase(Locale.ROOT),
                 "customer_count" to customerList.size,
                 "customers" to customerList
             )
-            file.writeText(gson.toJson(exportMap))
-        } else {
-            val sb = StringBuilder()
-            sb.appendLine("customer_name,phone_number,device_brand,device_model,first_visit,last_visit,job_count")
-            for (c in customerList) {
-                sb.appendLine("${csvText(c["name"].toString())},${csvText(c["phone"].toString())},${csvText(c["device_brand"].toString())},${csvText(c["device_model"].toString())},${csvText(c["first_visit"].toString())},${csvText(c["last_visit"].toString())},${c["job_count"]}")
+            file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                gson.toJson(exportMap, writer)
             }
-            file.writeText(sb.toString())
+        } else {
+            // Stream CSV with UTF-8 BOM so Excel renders non-ASCII text properly.
+            file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write("\uFEFF")
+                writer.appendLine("customer_name,phone_number,device_brand,device_model,first_visit,last_visit,job_count")
+                for (c in customerList) {
+                    writer.appendLine("${csvText(c["name"].toString())},${csvText(c["phone"].toString())},${csvText(c["device_brand"].toString())},${csvText(c["device_model"].toString())},${csvText(c["first_visit"].toString())},${csvText(c["last_visit"].toString())},${c["job_count"]}")
+                }
+            }
         }
         file
     }
 
+    suspend fun readBackupScope(file: File): String? = withContext(Dispatchers.IO) {
+        try {
+            if (!file.exists() || file.length() > MAX_BACKUP_FILE_BYTES) return@withContext null
+            val type = object : TypeToken<Map<String, Any?>>() {}.type
+            val map: Map<String, Any?> = file.bufferedReader(Charsets.UTF_8).use { reader ->
+                gson.fromJson(reader, type)
+            } ?: return@withContext null
+            (map["scope"] as? String)?.lowercase(Locale.ROOT)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun restoreDatabase(file: File): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         try {
+            if (!file.exists() || file.length() > MAX_BACKUP_FILE_BYTES) {
+                throw IllegalArgumentException("Backup file is missing or exceeds maximum supported size.")
+            }
             val type = object : TypeToken<Map<String, Any?>>() {}.type
             val map: Map<String, Any?> = file.bufferedReader(Charsets.UTF_8).use { reader ->
                 gson.fromJson(reader, type)
@@ -233,7 +255,7 @@ class DataExportManager @Inject constructor(
                 val ratesType = object : TypeToken<List<ComponentRateEntity>>() {}.type
                 gson.fromJson<List<ComponentRateEntity>>(ratesJson, ratesType)
                     ?.filter { it.id.isNotBlank() && it.name.isNotBlank() }
-                    ?.map { it.copy(accountsCost = it.accountsCost.coerceAtLeast(0), customerPrice = it.customerPrice?.coerceAtLeast(0), isDeleted = false) }
+                    ?.map { it.copy(accountsCost = it.accountsCost.coerceAtLeast(0), customerPrice = it.customerPrice?.coerceAtLeast(0)) }
                     ?: emptyList()
             } else {
                 emptyList()
@@ -246,7 +268,6 @@ class DataExportManager @Inject constructor(
                 val workDaysType = object : TypeToken<List<WorkDayEntity>>() {}.type
                 gson.fromJson<List<WorkDayEntity>>(workDaysJson, workDaysType)
                     ?.filter { it.dateKey.isNotBlank() && it.status.isNotBlank() }
-                    ?.map { it.copy(isDeleted = false) }
                     ?: emptyList()
             } else {
                 emptyList()
@@ -370,7 +391,9 @@ class DataExportManager @Inject constructor(
                     appDatabase.customerDao().insertCustomers(customersToInsert)
                 }
 
-                jobDao.saveJobIdSequence(JobIdSequenceEntity(JobIdSequenceEntity.SINGLETON_ID, maxJobId + 1))
+                val existingNextId = jobDao.getStoredNextJobId() ?: JobIdSequenceEntity.FIRST_JOB_ID
+                val nextJobId = maxOf(existingNextId, maxJobId + 1, JobIdSequenceEntity.FIRST_JOB_ID)
+                jobDao.saveJobIdSequence(JobIdSequenceEntity(JobIdSequenceEntity.SINGLETON_ID, nextJobId))
 
                 val (currentYear, _) = DisplayJobIdFormatter.yearAndMonth()
                 val restoredMaxDisplaySerial = restoredJobs
@@ -513,5 +536,9 @@ class DataExportManager @Inject constructor(
             }
             return@withContext "Documents/JobSheetBook/$fileName"
         }
+    }
+
+    companion object {
+        private const val MAX_BACKUP_FILE_BYTES = 50L * 1024L * 1024L
     }
 }

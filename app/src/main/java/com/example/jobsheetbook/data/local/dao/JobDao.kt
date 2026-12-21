@@ -379,6 +379,22 @@ interface JobDao {
 
 
 
+    @Query("""
+        SELECT * FROM jobs
+        WHERE isDeleted = 0
+          AND status IN ('Chip-Level', 'Sent Out')
+        ORDER BY createdAt DESC, jobId DESC
+    """)
+    fun getChipLevelOnlyJobs(): Flow<List<JobEntity>>
+
+    @Query("""
+        SELECT * FROM jobs
+        WHERE isDeleted = 0
+          AND (status IN ('Chip-Level', 'Sent Out') OR jobId IN (:jobIds))
+        ORDER BY createdAt DESC, jobId DESC
+    """)
+    fun getJobsForTracker(jobIds: List<Long>): Flow<List<JobEntity>>
+
     @Query("SELECT * FROM jobs WHERE isDeleted = 0 ORDER BY createdAt DESC, jobId DESC")
     fun getAllJobs(): Flow<List<JobEntity>>
 
@@ -653,24 +669,19 @@ interface JobDao {
      * Does NOT filter on isArchived — archived delivered jobs must appear in historical reports.
      */
     @Query("""
-        SELECT j.*,
-               (SELECT e.timestamp FROM job_events e
-                WHERE e.jobId = j.jobId
-                AND e.isDeleted = 0
-                AND e.eventType = 'STATUS_CHANGE'
-                AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%')
-                ORDER BY e.timestamp DESC LIMIT 1) AS deliveredAt
+        SELECT j.*, d.deliveredAt AS deliveredAt
         FROM jobs j
+        INNER JOIN (
+            SELECT jobId, MAX(timestamp) AS deliveredAt
+            FROM job_events
+            WHERE isDeleted = 0
+              AND eventType = 'STATUS_CHANGE'
+              AND (description LIKE 'Delivered%' OR description LIKE '[Policy Override] Delivered%')
+            GROUP BY jobId
+        ) d ON j.jobId = d.jobId
         WHERE j.status = 'Delivered'
-        AND j.isDeleted = 0
-        AND (
-            SELECT e.timestamp FROM job_events e
-            WHERE e.jobId = j.jobId
-            AND e.isDeleted = 0
-            AND e.eventType = 'STATUS_CHANGE'
-            AND (e.description LIKE 'Delivered%' OR e.description LIKE '[Policy Override] Delivered%')
-            ORDER BY e.timestamp DESC LIMIT 1
-        ) BETWEEN :startOfRange AND :endOfRange
+          AND j.isDeleted = 0
+          AND d.deliveredAt BETWEEN :startOfRange AND :endOfRange
         ORDER BY j.jobId ASC
     """)
     suspend fun getDeliveredJobsInRange(startOfRange: Long, endOfRange: Long): List<JobWithDeliveredAt>
