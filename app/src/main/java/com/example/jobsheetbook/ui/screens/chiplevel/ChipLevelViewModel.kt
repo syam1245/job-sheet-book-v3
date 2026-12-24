@@ -221,7 +221,14 @@ class ChipLevelViewModel @Inject constructor(
         atTechMechList + backFromTechMechList
     }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun saveChipLevelDetails(jobId: Long, tmJobId: String, tmCost: Int, finalCost: Int, workDone: String) {
+    fun saveChipLevelDetails(
+        jobId: Long,
+        tmJobId: String,
+        tmCost: Int,
+        finalCost: Int,
+        workDone: String,
+        clearManualOverride: Boolean = false
+    ) {
         viewModelScope.launch {
             try {
                 saveChipLevelChargesUseCase.execute(
@@ -230,7 +237,7 @@ class ChipLevelViewModel @Inject constructor(
                     workDone = workDone,
                     tmCost = tmCost,
                     finalCost = finalCost,
-                    clearManualOverride = finalCost > 0
+                    clearManualOverride = clearManualOverride
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

@@ -50,6 +50,7 @@ class JobViewModelTest {
         every { android.util.Log.e(any(), any(), any()) } returns 0
         every { appPreferences.themeMode } returns MutableStateFlow(com.example.jobsheetbook.data.local.ThemeMode.SYSTEM)
         coEvery { manageJobUseCase.updateJob(any()) } returns true
+        coEvery { manageJobUseCase.updateJobWithEvent(any(), any()) } returns true
         viewModel = JobViewModel(
             repository, chipLevelRepo, appPreferences, notificationStateRepo,
             partsOrderRepo, dataExportManager, manageJobUseCase, generateReportUseCase,
@@ -84,7 +85,7 @@ class JobViewModelTest {
         advanceUntilIdle()
 
         assertNull(viewModel.pendingStatusTransition.value)
-        coVerify(exactly = 1) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 1) { manageJobUseCase.updateJobWithEvent(any(), any()) }
     }
 
     @Test
@@ -101,7 +102,7 @@ class JobViewModelTest {
         assertNotNull(pending)
         assertEquals(JobStatus.READY, pending?.to)
         assertEquals(JobStatus.DELIVERED, pending?.from)
-        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 0) { manageJobUseCase.updateJobWithEvent(any(), any()) }
     }
 
     @Test
@@ -128,7 +129,7 @@ class JobViewModelTest {
         }
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 1) { manageJobUseCase.updateJobWithEvent(any(), any()) }
     }
 
     @Test
@@ -152,7 +153,7 @@ class JobViewModelTest {
         }
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 0) { manageJobUseCase.updateJobWithEvent(any(), any()) }
     }
 
     @Test
@@ -176,7 +177,7 @@ class JobViewModelTest {
         advanceUntilIdle()
 
         val eventSlot = slot<com.example.jobsheetbook.data.local.entities.JobEventEntity>()
-        coVerify { repository.insertEvent(capture(eventSlot)) }
+        coVerify { manageJobUseCase.updateJobWithEvent(any(), capture(eventSlot)) }
         assertTrue(eventSlot.captured.description.startsWith(JobViewModel.POLICY_OVERRIDE_PREFIX))
     }
 
@@ -201,7 +202,7 @@ class JobViewModelTest {
         advanceUntilIdle()
         
         val jobUpdates = mutableListOf<Job>()
-        coVerify(exactly = 2) { manageJobUseCase.updateJob(capture(jobUpdates)) }
+        coVerify(exactly = 2) { manageJobUseCase.updateJobWithEvent(capture(jobUpdates), any()) }
         assertFalse(jobUpdates[0].isArchived)
         assertTrue(jobUpdates[1].isArchived)
     }
@@ -223,7 +224,7 @@ class JobViewModelTest {
         // It should clear pending and re-evaluate updateJobStatus, which calls policy again with RETURN
         assertNotNull(viewModel.pendingStatusTransition.value)
         assertEquals(JobStatus.RETURN, viewModel.pendingStatusTransition.value?.from)
-        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 0) { manageJobUseCase.updateJobWithEvent(any(), any()) }
     }
 
     @Test
@@ -266,8 +267,7 @@ class JobViewModelTest {
         viewModel.confirmStatusTransition()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { manageJobUseCase.updateJob(any()) }
-        coVerify(exactly = 1) { repository.insertEvent(any()) }
+        coVerify(exactly = 1) { manageJobUseCase.updateJobWithEvent(any(), any()) }
     }
 
     @Test
@@ -277,7 +277,7 @@ class JobViewModelTest {
         advanceUntilIdle()
 
         verify(exactly = 0) { transitionPolicy.evaluate(any(), any(), any()) }
-        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 0) { manageJobUseCase.updateJobWithEvent(any(), any()) }
         coVerify(exactly = 0) { repository.insertEvent(any()) }
         assertNull(viewModel.pendingStatusTransition.value)
     }
@@ -290,7 +290,7 @@ class JobViewModelTest {
         advanceUntilIdle()
 
         val eventSlot = slot<com.example.jobsheetbook.data.local.entities.JobEventEntity>()
-        coVerify(exactly = 1) { repository.insertEvent(capture(eventSlot)) }
+        coVerify(exactly = 1) { manageJobUseCase.updateJobWithEvent(any(), capture(eventSlot)) }
         assertEquals("Ready. Note: abc", eventSlot.captured.description)
         assertFalse(eventSlot.captured.description.contains("$"))
     }
@@ -307,7 +307,7 @@ class JobViewModelTest {
         advanceUntilIdle()
 
         val eventSlot = slot<com.example.jobsheetbook.data.local.entities.JobEventEntity>()
-        coVerify(exactly = 1) { repository.insertEvent(capture(eventSlot)) }
+        coVerify(exactly = 1) { manageJobUseCase.updateJobWithEvent(any(), capture(eventSlot)) }
         assertEquals("[Policy Override] Delivered (Final handover date & time). Note: abc", eventSlot.captured.description)
         assertFalse(eventSlot.captured.description.contains("$"))
     }
@@ -324,7 +324,7 @@ class JobViewModelTest {
         advanceUntilIdle()
 
         val eventSlot = slot<com.example.jobsheetbook.data.local.entities.JobEventEntity>()
-        coVerify(exactly = 1) { repository.insertEvent(capture(eventSlot)) }
+        coVerify(exactly = 1) { manageJobUseCase.updateJobWithEvent(any(), capture(eventSlot)) }
         assertEquals("[Policy Override] Ready", eventSlot.captured.description)
         assertFalse(eventSlot.captured.description.contains("$"))
     }
@@ -396,7 +396,7 @@ class JobViewModelTest {
         }
 
         verify(exactly = 0) { transitionPolicy.evaluate(any(), any(), any()) }
-        coVerify(exactly = 0) { manageJobUseCase.updateJob(any()) }
+        coVerify(exactly = 0) { manageJobUseCase.updateJobWithEvent(any(), any()) }
     }
 
     @Test
@@ -1456,5 +1456,75 @@ class JobViewModelTest {
 
         viewModel.onFinalCostChange("1200")
         assertFalse(viewModel.jobFormUiState.value.finalCostManualOverride)
+    }
+
+    @Test
+    fun `text input callbacks preserve user capitalization and multiline casing`() = runTest(testDispatcher) {
+        viewModel.onCustomerNameChange("McDonald ABC Pvt Ltd")
+        viewModel.onMakeChange("ASUS")
+        viewModel.onModelChange("ProBook XPS 15")
+        viewModel.onRemarksChange("No display\nCheck BIOS & RAM IC")
+        viewModel.onSerialNumberChange("abc-123-xyz")
+
+        val state = viewModel.jobFormUiState.value
+        assertEquals("McDonald ABC Pvt Ltd", state.customerName)
+        assertEquals("ASUS", state.make)
+        assertEquals("ProBook XPS 15", state.model)
+        assertEquals("No display\nCheck BIOS & RAM IC", state.remarks)
+        assertEquals("ABC-123-XYZ", state.serialNumber)
+    }
+
+    @Test
+    fun `saveJob rejects zero and D-00000 manual database IDs`() = runTest(testDispatcher) {
+        viewModel.onJobIdChange("0")
+        viewModel.onCustomerPhoneChange("9876543210")
+        viewModel.onCustomerNameChange("Test Customer")
+        viewModel.saveJob {}
+        advanceUntilIdle()
+        assertEquals("Job ID must be greater than zero", viewModel.jobFormUiState.value.jobIdError)
+
+        viewModel.onJobIdChange("D-00000")
+        assertNull(viewModel.jobFormUiState.value.jobIdError)
+        viewModel.saveJob {}
+        advanceUntilIdle()
+        assertEquals("Job ID must be greater than zero", viewModel.jobFormUiState.value.jobIdError)
+    }
+
+    @Test
+    fun `hasUnsavedFormChanges compares against initial loaded job state`() = runTest(testDispatcher) {
+        val job = mockJob(JobStatus.RECEIVED).copy(
+            jobId = 90L,
+            customerPhone = "9876543210",
+            customerName = "Alex",
+            make = "Dell",
+            model = "Latitude"
+        )
+        coEvery { repository.getJobById(90L) } returns job
+        coEvery { chipLevelRepo.getChipLevelInfo(90L) } returns null
+
+        viewModel.loadJobForEditing(90L)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.hasUnsavedFormChanges())
+
+        viewModel.onJobIdChange("INV-999")
+        assertTrue(viewModel.hasUnsavedFormChanges())
+    }
+
+    @Test
+    fun `calculateTotalWithServiceCharge clamps at Int MAX_VALUE`() {
+        val hugeItem = com.example.jobsheetbook.domain.models.LineItem(
+            catalogId = null,
+            name = "Expensive Part",
+            variant = null,
+            kind = com.example.jobsheetbook.domain.models.LineItemKind.SPARE,
+            quantity = 1,
+            unitPrice = Int.MAX_VALUE
+        )
+        val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotalWithServiceCharge(
+            listOf(hugeItem),
+            serviceCharge = 500
+        )
+        assertEquals(Int.MAX_VALUE, total)
     }
 }

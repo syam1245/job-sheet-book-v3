@@ -31,7 +31,6 @@ import com.example.jobsheetbook.util.ExportFormat
 import com.example.jobsheetbook.util.ExportScope
 import com.example.jobsheetbook.util.PhoneNormalizer
 import com.example.jobsheetbook.util.TechMechEnquiryMessage
-import com.example.jobsheetbook.util.TextFormatUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.*
 import javax.inject.Inject
@@ -115,8 +114,10 @@ data class JobFormUiState(
         get() = !finalCostEdited && !finalCostManualOverride && !(hasTrackerRow && trackerFinalCost > 0)
 
     val itemTotal: Int
-        get() = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(lineItems) +
+        get() = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotalWithServiceCharge(
+            lineItems,
             serviceCharge
+        )
 
     val hasAnyPricedItem: Boolean
         get() = lineItems.isNotEmpty() || serviceCharge > 0
@@ -436,7 +437,13 @@ class JobViewModel @Inject constructor(
                     .forEach { summaryJob ->
                         // Load full job with devicePassword so migrating status never clears stored credentials.
                         val fullJob = repository.getJobById(summaryJob.jobId) ?: return@forEach
-                        manageJobUseCase.updateJob(fullJob.copy(status = JobStatus.CHIP_LEVEL, rawStatus = "Chip-Level"))
+                        val normalizedStatus = if (summaryJob.rawStatus.equals("Returned - Awaiting Delivery", ignoreCase = true)) {
+                            // Device has already returned to the shop; do not classify it as still at TechMech.
+                            JobStatus.READY to "Ready"
+                        } else {
+                            JobStatus.CHIP_LEVEL to "Chip-Level"
+                        }
+                        manageJobUseCase.updateJob(fullJob.copy(status = normalizedStatus.first, rawStatus = normalizedStatus.second))
                     }
             }
             notificationStateRepo.markMigrationComplete(2)
@@ -512,6 +519,8 @@ class JobViewModel @Inject constructor(
                         val id = parseDbJobId(idStr)
                         val errorMsg = if (id != null) {
                             when {
+                                id <= 0L ->
+                                    "Job ID must be greater than zero"
                                 repository.isPermanentlyDeleted(id) ->
                                     "This Job ID was permanently deleted and cannot be reused"
                                 repository.getJobByIdIncludingDeleted(id) != null ->
@@ -571,9 +580,55 @@ class JobViewModel @Inject constructor(
         return isContactValid && uiState.jobIdInput.isNotBlank() && uiState.jobIdError == null
     }
 
+    private var initialFormState: JobFormUiState? = null
+
+    fun hasUnsavedFormChanges(current: JobFormUiState = _jobFormUiState.value): Boolean {
+        val initial = initialFormState
+        if (initial == null) {
+            return current.jobIdInput.isNotBlank() ||
+                current.customerPhone.isNotBlank() ||
+                current.customerName.isNotBlank() ||
+                current.make.isNotBlank() ||
+                current.model.isNotBlank() ||
+                current.serialNumber.isNotBlank() ||
+                current.devicePassword.isNotBlank() ||
+                current.remarks.isNotBlank() ||
+                current.pendingReason.isNotBlank() ||
+                current.capturedImageUris.isNotEmpty() ||
+                current.lineItems.isNotEmpty() ||
+                current.serviceCharge > 0 ||
+                current.finalCost > 0 ||
+                current.preselectedComplaints.isNotEmpty() ||
+                current.jobTypes.isNotEmpty() ||
+                current.dueDate != null ||
+                current.accessories.values.any { it }
+        }
+        return current.jobIdInput != initial.jobIdInput ||
+            current.customerPhone != initial.customerPhone ||
+            current.customerName != initial.customerName ||
+            current.itemType != initial.itemType ||
+            current.make != initial.make ||
+            current.model != initial.model ||
+            current.serialNumber != initial.serialNumber ||
+            current.devicePassword != initial.devicePassword ||
+            current.remarks != initial.remarks ||
+            current.pendingReason != initial.pendingReason ||
+            current.capturedImageUris != initial.capturedImageUris ||
+            current.lineItems != initial.lineItems ||
+            current.serviceCharge != initial.serviceCharge ||
+            current.finalCost != initial.finalCost ||
+            current.finalCostManualOverride != initial.finalCostManualOverride ||
+            current.preselectedComplaints != initial.preselectedComplaints ||
+            current.jobTypes != initial.jobTypes ||
+            current.dueDate != initial.dueDate ||
+            current.accessories != initial.accessories ||
+            current.createdAtInput != initial.createdAtInput ||
+            current.deliveredAtInput != initial.deliveredAtInput
+    }
+
     fun onJobIdChange(id: String) {
         // Allow alphanumeric (digital ID format) or numeric
-        _jobFormUiState.update { it.copy(jobIdInput = id) }
+        _jobFormUiState.update { it.copy(jobIdInput = id, jobIdError = null) }
     }
 
     fun onCustomerPhoneChange(phone: String) {
@@ -583,14 +638,14 @@ class JobViewModel @Inject constructor(
     fun onCustomerNameChange(name: String) {
         _jobFormUiState.update {
             it.copy(
-                customerName = TextFormatUtil.toTitleCase(name),
+                customerName = name,
                 customerNameEdited = name.isNotBlank()
             )
         }
     }
 
     fun onMakeChange(text: String) {
-        _jobFormUiState.update { it.copy(make = TextFormatUtil.toTitleCase(text)) }
+        _jobFormUiState.update { it.copy(make = text) }
     }
 
     /**
@@ -621,11 +676,11 @@ class JobViewModel @Inject constructor(
     }
 
     fun onModelChange(text: String) {
-        _jobFormUiState.update { it.copy(model = TextFormatUtil.toTitleCase(text)) }
+        _jobFormUiState.update { it.copy(model = text) }
     }
 
     fun onSerialNumberChange(text: String) {
-        _jobFormUiState.update { it.copy(serialNumber = text.uppercase(Locale.getDefault())) }
+        _jobFormUiState.update { it.copy(serialNumber = text.uppercase(Locale.ROOT)) }
     }
 
     fun onDevicePasswordChange(text: String) {
@@ -633,7 +688,7 @@ class JobViewModel @Inject constructor(
     }
 
     fun onRemarksChange(text: String) {
-        _jobFormUiState.update { it.copy(remarks = TextFormatUtil.toSentenceCase(text)) }
+        _jobFormUiState.update { it.copy(remarks = text) }
     }
 
     fun onJobTypesChange(types: List<String>) {
@@ -721,7 +776,10 @@ class JobViewModel @Inject constructor(
             } else {
                 com.example.jobsheetbook.domain.catalog.LineItemMath.defaultServiceCharge(newItems)
             }
-            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(newItems) + newServiceCharge
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotalWithServiceCharge(
+                newItems,
+                newServiceCharge
+            )
             state.copy(
                 lineItems = newItems,
                 serviceCharge = newServiceCharge,
@@ -741,7 +799,10 @@ class JobViewModel @Inject constructor(
             } else {
                 com.example.jobsheetbook.domain.catalog.LineItemMath.defaultServiceCharge(newItems)
             }
-            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(newItems) + newServiceCharge
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotalWithServiceCharge(
+                newItems,
+                newServiceCharge
+            )
             state.copy(
                 lineItems = newItems,
                 serviceCharge = newServiceCharge,
@@ -759,7 +820,10 @@ class JobViewModel @Inject constructor(
             } else {
                 com.example.jobsheetbook.domain.catalog.LineItemMath.defaultServiceCharge(newItems)
             }
-            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(newItems) + newServiceCharge
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotalWithServiceCharge(
+                newItems,
+                newServiceCharge
+            )
             state.copy(
                 lineItems = newItems,
                 serviceCharge = newServiceCharge,
@@ -771,7 +835,10 @@ class JobViewModel @Inject constructor(
     fun onServiceChargeChange(charge: Int) {
         _jobFormUiState.update { state ->
             val newCharge = charge.coerceAtLeast(0)
-            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotal(state.lineItems) + newCharge
+            val total = com.example.jobsheetbook.domain.catalog.LineItemMath.calculateTotalWithServiceCharge(
+                state.lineItems,
+                newCharge
+            )
             state.copy(
                 serviceCharge = newCharge,
                 serviceChargeEdited = true,
@@ -868,7 +935,7 @@ class JobViewModel @Inject constructor(
                 }
 
                 _jobFormUiState.update { state ->
-                    state.copy(
+                    val loaded = state.copy(
                         isEditing = true,
                         editingJobId = jobId,
                         isQuickMode = false,
@@ -909,6 +976,8 @@ class JobViewModel @Inject constructor(
                         finalCostManualOverride = job.finalCostManualOverride,
                         serviceChargeEdited = scEdited
                     )
+                    initialFormState = loaded
+                    loaded
                 }
             }
         }
@@ -1066,10 +1135,39 @@ class JobViewModel @Inject constructor(
             rawStatus = newStatus,
             isArchived = if (isTerminal) job.isArchived else false
         )
-        val updated = manageJobUseCase.updateJob(updatedJob)
+        val baseMessage = when (newStatus) {
+            "Received" -> "Received (Reception date & time)"
+            "Work in-progress" -> "Work in-progress"
+            "Chip-Level" -> "Chip-Level (Status change date & time)"
+            "Ready" -> "Ready"
+            "Pending" -> "Pending"
+            "Delivered" -> "Delivered (Final handover date & time)"
+            "Return" -> "Return"
+            else -> "Status changed to '$newStatus'"
+        }
+
+        val eventDescriptionBase = if (note.isBlank()) {
+            baseMessage
+        } else {
+            "$baseMessage. Note: $note"
+        }
+
+        val finalDescription = if (isOverride) {
+            POLICY_OVERRIDE_PREFIX + eventDescriptionBase
+        } else {
+            eventDescriptionBase
+        }
+
+        val statusEvent = com.example.jobsheetbook.data.local.entities.JobEventEntity(
+            jobId = job.jobId,
+            eventType = "STATUS_CHANGE",
+            description = finalDescription
+        )
+
+        val updated = manageJobUseCase.updateJobWithEvent(updatedJob, statusEvent)
         if (!updated) return
         notificationStateRepo.resetState(job.jobId)
-        
+
         if (newStatus.equals("Delivered", ignoreCase = true)) {
             // Payment notifications were removed
         }
@@ -1100,37 +1198,6 @@ class JobViewModel @Inject constructor(
         }
 
         _refreshTrigger.update { it + 1 }
-        
-        val baseMessage = when (newStatus) {
-            "Received" -> "Received (Reception date & time)"
-            "Work in-progress" -> "Work in-progress"
-            "Chip-Level" -> "Chip-Level (Status change date & time)"
-            "Ready" -> "Ready"
-            "Pending" -> "Pending"
-            "Delivered" -> "Delivered (Final handover date & time)"
-            "Return" -> "Return"
-            else -> "Status changed to '$newStatus'"
-        }
-        
-        val eventDescriptionBase = if (note.isBlank()) {
-            baseMessage
-        } else {
-            "$baseMessage. Note: $note"
-        }
-        
-        val finalDescription = if (isOverride) {
-            POLICY_OVERRIDE_PREFIX + eventDescriptionBase
-        } else {
-            eventDescriptionBase
-        }
-        
-        repository.insertEvent(
-            com.example.jobsheetbook.data.local.entities.JobEventEntity(
-                jobId = job.jobId,
-                eventType = "STATUS_CHANGE",
-                description = finalDescription
-            )
-        )
     }
 
     fun addManualNote(jobId: Long, note: String) {
@@ -1166,6 +1233,10 @@ class JobViewModel @Inject constructor(
             // The visible job number may be a custom display ID (for example INV-123).
             // Only the built-in D-<digits> format or a bare number represents a database ID.
             val parsedId = parseDbJobId(input)
+            if (parsedId != null && parsedId <= 0L) {
+                _jobFormUiState.update { it.copy(jobIdError = "Job ID must be greater than zero") }
+                return@launch
+            }
 
             val editingId = uiState.editingJobId
             val finalJobId: Long = if (uiState.isEditing) {
@@ -1355,14 +1426,20 @@ class JobViewModel @Inject constructor(
         // left a previous delivered job's final-cost field read-only on a newly opened form.
         nextIdPreviewJob?.cancel()
         loadJobForEditingJob?.cancel()
-        _jobFormUiState.value = JobFormUiState(originalPhoneWasBlank = false)
+        val blankState = JobFormUiState(originalPhoneWasBlank = false)
+        _jobFormUiState.value = blankState
+        initialFormState = blankState
         if (!fetchNextId) return
         nextIdPreviewJob = viewModelScope.launch(dispatcher + coroutineExceptionHandler) {
             try {
                 val nextDisplayId = repository.peekNextDisplayJobId()
                 _jobFormUiState.update { state ->
                     if (state.jobIdInput.isBlank() && !state.isEditing) {
-                        state.copy(jobIdInput = nextDisplayId)
+                        val updated = state.copy(jobIdInput = nextDisplayId)
+                        if (initialFormState?.jobIdInput?.isBlank() == true) {
+                            initialFormState = initialFormState?.copy(jobIdInput = nextDisplayId)
+                        }
+                        updated
                     } else {
                         state
                     }

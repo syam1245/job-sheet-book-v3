@@ -38,7 +38,7 @@ object RateBookDuplicateDetector {
         "adaptor" to "charger",
         "adaptors" to "charger",
         "adaptop" to "charger",
-        "psu" to "charger",
+        "psu" to "psu",
         "display" to "display",
         "displays" to "display",
         "screen" to "display",

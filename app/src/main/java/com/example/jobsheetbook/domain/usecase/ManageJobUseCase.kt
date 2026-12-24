@@ -34,6 +34,14 @@ class ManageJobUseCase @Inject constructor(
         return updated
     }
 
+    suspend fun updateJobWithEvent(job: Job, event: com.example.jobsheetbook.data.local.entities.JobEventEntity): Boolean {
+        val updated = jobRepository.updateJobWithEvent(job, event)
+        if (updated) {
+            managePartsOrderState(job.jobId, job.remarks, canonicalStatus(job))
+        }
+        return updated
+    }
+
     suspend fun deleteJob(jobId: Long) {
         jobRepository.deleteJob(jobId)
         // Keep the phone-only parts record so restoring this job also restores its tracking.

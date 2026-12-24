@@ -303,7 +303,12 @@ class JobRepository @Inject constructor(
         return insertedId
     }
 
-    suspend fun updateJob(job: Job): Boolean {
+    suspend fun updateJob(job: Job): Boolean = updateJobInternal(job, event = null)
+
+    suspend fun updateJobWithEvent(job: Job, event: JobEventEntity): Boolean =
+        updateJobInternal(job, event = event)
+
+    private suspend fun updateJobInternal(job: Job, event: JobEventEntity?): Boolean {
         val jobEntity = job.toEntity()
         val normalizedJob = if (jobEntity.status !in listOf("Delivered", "Return")) {
             jobEntity.copy(isArchived = false)
@@ -312,7 +317,8 @@ class JobRepository @Inject constructor(
         data class UpdateResult(
             val updatedJob: JobEntity,
             val oldPhone: String?,
-            val eventsToMigrate: List<JobEventEntity>
+            val eventsToMigrate: List<JobEventEntity>,
+            val insertedEvent: JobEventEntity?
         )
 
         val result = appDatabase.withTransaction {
@@ -360,16 +366,27 @@ class JobRepository @Inject constructor(
                     updatedAt = updatedJob.lastModified
                 )
             )
+            val insertedEvent = event?.copy(lastModified = MonotonicTimestamp.next())?.also { ev ->
+                jobEventDao.insertEvent(ev)
+                syncOutboxDao.upsert(
+                    SyncOutboxEntity(
+                        outboxKey = SyncOutboxEntity.eventKey(ev.eventId),
+                        entityType = SyncOutboxEntity.TYPE_EVENT,
+                        entityId = ev.eventId,
+                        updatedAt = ev.lastModified
+                    )
+                )
+            }
             val eventsToMigrate = if (existingJob != null && existingJob.customerPhone != updatedJob.customerPhone) {
                 jobEventDao.getAllEventsForJobIncludingDeleted(updatedJob.jobId).also { events ->
                     if (events.isNotEmpty()) {
                         syncOutboxDao.upsertAll(
-                            events.map { event ->
+                            events.map { e ->
                                 SyncOutboxEntity(
-                                    outboxKey = SyncOutboxEntity.eventKey(event.eventId),
+                                    outboxKey = SyncOutboxEntity.eventKey(e.eventId),
                                     entityType = SyncOutboxEntity.TYPE_EVENT,
-                                    entityId = event.eventId,
-                                    updatedAt = event.lastModified
+                                    entityId = e.eventId,
+                                    updatedAt = e.lastModified
                                 )
                             }
                         )
@@ -378,10 +395,14 @@ class JobRepository @Inject constructor(
             } else {
                 emptyList()
             }
-            UpdateResult(updatedJob, existingJob?.customerPhone, eventsToMigrate)
+            UpdateResult(updatedJob, existingJob?.customerPhone, eventsToMigrate, insertedEvent)
         } ?: return false
 
         uploadSafely("Job upload") { syncManager.uploadJob(result.updatedJob) }
+
+        if (result.insertedEvent != null) {
+            uploadSafely("Job event upload") { syncManager.uploadEvent(result.insertedEvent) }
+        }
 
         if (result.oldPhone != null && result.eventsToMigrate.isNotEmpty()) {
             uploadSafely("Event phone migration") {

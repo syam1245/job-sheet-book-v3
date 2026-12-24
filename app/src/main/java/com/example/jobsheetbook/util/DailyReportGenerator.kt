@@ -185,7 +185,7 @@ class DailyReportGenerator {
             sb.appendLine()
             sb.appendLine("No jobs delivered in this period.")
         } else {
-            var totalRevenue = 0
+            var totalRevenue = 0L
             var lastDayKey: Int? = null
 
             for (item in deliveredJobs) {

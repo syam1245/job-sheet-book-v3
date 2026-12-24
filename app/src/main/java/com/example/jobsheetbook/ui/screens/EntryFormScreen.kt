@@ -16,6 +16,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Visibility
@@ -127,22 +128,7 @@ fun EntryFormScreen(
     var focusLineItemIndex by remember { mutableStateOf<Int?>(null) }
     var showDiscardDialog by remember { mutableStateOf(false) }
 
-    val hasUnsavedChanges = customerPhone.isNotBlank() ||
-        customerName.isNotBlank() ||
-        make.isNotBlank() ||
-        model.isNotBlank() ||
-        serialNumber.isNotBlank() ||
-        devicePassword.isNotBlank() ||
-        remarks.isNotBlank() ||
-        pendingReason.isNotBlank() ||
-        capturedImages.isNotEmpty() ||
-        uiState.lineItems.isNotEmpty() ||
-        uiState.serviceCharge > 0 ||
-        finalCost > 0 ||
-        uiState.preselectedComplaints.isNotEmpty() ||
-        jobTypes.isNotEmpty() ||
-        dueDate != null ||
-        uiState.accessories.values.any { it }
+    val hasUnsavedChanges = viewModel.hasUnsavedFormChanges(uiState)
 
     val attemptBack = {
         if (hasUnsavedChanges && !uiState.isSaving) {
@@ -363,6 +349,7 @@ fun EntryFormScreen(
                     value = customerName,
                     onValueChange = { viewModel.onCustomerNameChange(it) },
                     label = "Customer Name",
+                    capitalization = KeyboardCapitalization.Words,
                     color = LocalSemanticTypography.current.customerName
                 )
             }
@@ -603,7 +590,8 @@ fun EntryFormScreen(
                     PremiumTextField(
                         value = make,
                         onValueChange = { viewModel.onMakeChange(it) },
-                        label = if (currentMakes.isEmpty()) "Make / Brand" else "Custom Make"
+                        label = if (currentMakes.isEmpty()) "Make / Brand" else "Custom Make",
+                        capitalization = KeyboardCapitalization.Words
                     )
                 }
 
@@ -611,13 +599,15 @@ fun EntryFormScreen(
                 PremiumTextField(
                     value = model,
                     onValueChange = { viewModel.onModelChange(it) },
-                    label = "Model"
+                    label = "Model",
+                    capitalization = KeyboardCapitalization.Words
                 )
                 Spacer(Modifier.height(12.dp))
                 PremiumTextField(
                     value = serialNumber,
                     onValueChange = { viewModel.onSerialNumberChange(it) },
-                    label = "Serial Number"
+                    label = "Serial Number",
+                    capitalization = KeyboardCapitalization.Characters
                 )
                 Spacer(Modifier.height(12.dp))
                 var passwordVisible by remember { mutableStateOf(false) }
@@ -761,6 +751,7 @@ fun EntryFormScreen(
                     minLines = 3,
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Default
                     ),
                     colors = premiumTextFieldColors()
@@ -823,6 +814,7 @@ fun EntryFormScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Next
                     ),
                     colors = premiumTextFieldColors()
@@ -1086,6 +1078,7 @@ private fun PremiumTextField(
     label: String,
     readOnly: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     imeAction: ImeAction = ImeAction.Next,
     color: Color = MaterialTheme.colorScheme.primary,
     isError: Boolean = false,
@@ -1118,6 +1111,7 @@ private fun PremiumTextField(
         trailingIcon = trailingIcon,
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
+            capitalization = capitalization,
             imeAction = imeAction
         ),
         colors = premiumTextFieldColors(color)
@@ -1326,8 +1320,11 @@ private fun PartsAndServicesCard(
                         OutlinedTextField(
                             value = if (item.unitPrice > 0) item.unitPrice.toString() else "",
                             onValueChange = { str ->
-                                val newPrice = str.filter { it.isDigit() }.toIntOrNull() ?: 0
-                                onUpdateItem(index, item.copy(unitPrice = newPrice))
+                                val digits = str.filter { it.isDigit() }
+                                val newPrice = if (digits.isEmpty()) 0 else digits.toIntOrNull()
+                                if (newPrice != null) {
+                                    onUpdateItem(index, item.copy(unitPrice = newPrice))
+                                }
                             },
                             placeholder = { Text(stringResource(R.string.hint_price_not_set), style = MaterialTheme.typography.labelSmall) },
                             supportingText = if (item.unitPrice == 0) {
@@ -1387,7 +1384,9 @@ private fun PartsAndServicesCard(
                         }
                     }
                 }
+            }
 
+            if (lineItems.isNotEmpty() || serviceCharge > 0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1402,8 +1401,11 @@ private fun PartsAndServicesCard(
                     OutlinedTextField(
                         value = if (serviceCharge > 0) serviceCharge.toString() else "",
                         onValueChange = { str ->
-                            val newCharge = str.filter { it.isDigit() }.toIntOrNull() ?: 0
-                            onServiceChargeChange(newCharge)
+                            val digits = str.filter { it.isDigit() }
+                            val newCharge = if (digits.isEmpty()) 0 else digits.toIntOrNull()
+                            if (newCharge != null) {
+                                onServiceChargeChange(newCharge)
+                            }
                         },
                         placeholder = { Text("0") },
                         prefix = { Text("₹") },

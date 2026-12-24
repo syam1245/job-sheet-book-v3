@@ -15,6 +15,11 @@ object LineItemMath {
         return total.toInt()
     }
 
+    fun calculateTotalWithServiceCharge(items: List<LineItem>, serviceCharge: Int): Int {
+        val total = calculateTotal(items).toLong() + serviceCharge.coerceAtLeast(0).toLong()
+        return total.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
     fun calculatePartsSubtotal(items: List<LineItem>): Int {
         var total = 0L
         for (item in items) {
