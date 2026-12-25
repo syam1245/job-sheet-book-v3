@@ -69,7 +69,8 @@ class WorkDayViewModel @Inject constructor(
             year = year,
             monthZeroBased = month,
             jobCreationTimestamps = jobTimestamps,
-            recordedWorkDays = workDays
+            recordedWorkDays = workDays,
+            activityTimestamps = eventTimestamps
         )
         val missed = WorkDayAnalyzer.findUnconfirmedMissedDays(
             jobCreationTimestamps = jobTimestamps,

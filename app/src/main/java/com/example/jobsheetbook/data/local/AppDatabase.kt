@@ -24,7 +24,7 @@ import com.example.jobsheetbook.data.local.entities.WorkDayEntity
 @Database(
     entities = [CustomerEntity::class, JobEntity::class, JobEventEntity::class, JobDeletionEntity::class, JobIdSequenceEntity::class, SyncOutboxEntity::class, ComponentRateEntity::class, WorkDayEntity::class],
     version = 18,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -227,7 +227,7 @@ abstract class AppDatabase : RoomDatabase() {
                         DevicePasswordCrypto.encrypt(password)
                     } catch (e: Exception) {
                         android.util.Log.e("AppDatabase", "Keystore encryption failed during migration 12->13 for job $jobId", e)
-                        password
+                        throw IllegalStateException("Failed to encrypt legacy device password for job $jobId during migration", e)
                     }
                     db.execSQL(
                         "UPDATE `jobs` SET `devicePassword` = ? WHERE `jobId` = ?",

@@ -152,7 +152,7 @@ class NotificationWorker @AssistedInject constructor(
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
                     val builder = NotificationCompat.Builder(context, "job_alerts")
-                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setSmallIcon(R.drawable.ic_stat_jobsheet)
                         .setContentTitle(title)
                         .setContentText(body)
                         .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -474,7 +474,7 @@ class NotificationWorker @AssistedInject constructor(
                 )
 
                 val builder = NotificationCompat.Builder(context, "job_alerts")
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setSmallIcon(R.drawable.ic_stat_jobsheet)
                     .setContentTitle(pTitle)
                     .setContentText(pBody)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(pBody))
@@ -517,7 +517,7 @@ class NotificationWorker @AssistedInject constructor(
 
     private fun sendReportReminderNotification(manager: NotificationManager): Boolean {
         val builder = NotificationCompat.Builder(context, "job_alerts")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_jobsheet)
             .setContentTitle("Daily Report Pending")
             .setContentText(
                 "End of shift approaching. Don't forget to generate today's service report!")
@@ -570,7 +570,7 @@ class NotificationWorker @AssistedInject constructor(
         )
 
         val builder = NotificationCompat.Builder(context, "job_alerts")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_jobsheet)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

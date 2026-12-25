@@ -24,7 +24,7 @@ object StatusUtil {
     }
 
     fun getDeviceIcon(itemType: String): ImageVector {
-        return when (itemType.lowercase()) {
+        return when (itemType.lowercase(java.util.Locale.ROOT)) {
             "laptop" -> Icons.Default.Laptop
             "desktop" -> Icons.Default.DesktopWindows
             "tablet" -> Icons.Default.TabletAndroid

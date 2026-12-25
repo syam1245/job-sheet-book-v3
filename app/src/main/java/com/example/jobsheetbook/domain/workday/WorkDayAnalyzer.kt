@@ -154,12 +154,16 @@ object WorkDayAnalyzer {
         jobCreationTimestamps: List<Long>,
         recordedWorkDays: List<WorkDayEntity>,
         nowMs: Long = System.currentTimeMillis(),
-        timeZone: TimeZone = TimeZone.getDefault()
+        timeZone: TimeZone = TimeZone.getDefault(),
+        activityTimestamps: List<Long> = emptyList()
     ): MonthSummary {
         val todayKey = toDateKey(nowMs, timeZone)
         val jobCountsByDate = jobCreationTimestamps
             .groupingBy { toDateKey(it, timeZone) }
             .eachCount()
+        val activityDateKeys = activityTimestamps
+            .map { toDateKey(it, timeZone) }
+            .toSet()
 
         val recordedByDate = recordedWorkDays
             .filter { !it.isDeleted }
@@ -193,7 +197,7 @@ object WorkDayAnalyzer {
             val state = when {
                 record?.status == WorkDayEntity.STATUS_ON_LEAVE -> DayAttendanceState.ON_LEAVE
                 record?.status == WorkDayEntity.STATUS_WORKED_EXTRA -> DayAttendanceState.WORKED
-                jobCount > 0 -> DayAttendanceState.WORKED
+                jobCount > 0 || key in activityDateKeys -> DayAttendanceState.WORKED
                 dow == Calendar.SUNDAY -> DayAttendanceState.SUNDAY_OFF
                 record?.status == WorkDayEntity.STATUS_NO_JOBS_WORKING -> DayAttendanceState.NO_JOBS_WORKING
                 key < todayKey -> DayAttendanceState.UNCONFIRMED

@@ -98,8 +98,8 @@ object RateBookSearch {
         return rates.asSequence()
             .map { it.category.trim() }
             .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-            .sortedBy { it.lowercase() }
+            .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+            .sortedBy { it.lowercase(java.util.Locale.ROOT) }
             .toList()
     }
 
@@ -152,7 +152,7 @@ object RateBookSearch {
     )
 
     private fun tokenizeWords(text: String): List<String> =
-        text.lowercase()
+        text.lowercase(java.util.Locale.ROOT)
             .split(Regex("[^a-z0-9]+"))
             .filter { it.isNotBlank() }
 
@@ -204,7 +204,7 @@ object RateBookSearch {
         }
 
         if (rateBrandClean.isNotBlank()) {
-            val lowerBrand = rateBrandClean.lowercase()
+            val lowerBrand = rateBrandClean.lowercase(java.util.Locale.ROOT)
             if (lowerBrand in UNIVERSAL_BRAND_LABELS || lowerBrand in COMPONENT_ONLY_BRANDS) {
                 val otherDeviceBrandInText = nameSpecTokens.any { token ->
                     token in KNOWN_DEVICE_BRANDS && token != primaryTarget && token !in targetTokens
@@ -221,7 +221,7 @@ object RateBookSearch {
     }
 
     private fun isItemTypeCompatible(rate: ComponentRateEntity, itemType: String): Boolean {
-        val cleanType = itemType.trim().lowercase()
+        val cleanType = itemType.trim().lowercase(java.util.Locale.ROOT)
         if (cleanType.isBlank() || cleanType == "others" || cleanType == "other") return true
 
         val rateTypeTokens = tokenizeWords("${rate.name} ${rate.category}")

@@ -515,24 +515,26 @@ class JobViewModel @Inject constructor(
             .onEach { idStr ->
                 try {
                     val currentState = _jobFormUiState.value
-                    if (!currentState.isEditing && idStr.isNotBlank()) {
+                    if (idStr.isNotBlank()) {
                         val id = parseDbJobId(idStr)
+                        val isEditingSameId = currentState.isEditing && id != null && id == currentState.editingJobId
                         val errorMsg = if (id != null) {
                             when {
                                 id <= 0L ->
                                     "Job ID must be greater than zero"
+                                isEditingSameId -> null
                                 repository.isPermanentlyDeleted(id) ->
                                     "This Job ID was permanently deleted and cannot be reused"
                                 repository.getJobByIdIncludingDeleted(id) != null ->
                                     "Job ID already exists"
                                 else -> null
                             }
-                        } else if (repository.isDisplayJobIdTaken(idStr.trim())) {
+                        } else if (repository.isDisplayJobIdTaken(idStr.trim(), excludeJobId = if (currentState.isEditing) currentState.editingJobId else null)) {
                             "Job number already exists"
                         } else null
                         // Guard against stale async lookup overwriting newer input or edit mode.
                         _jobFormUiState.update { latest ->
-                            if (!latest.isEditing && latest.jobIdInput == idStr) {
+                            if (latest.isEditing == currentState.isEditing && latest.jobIdInput == idStr) {
                                 latest.copy(jobIdError = errorMsg)
                             } else {
                                 latest
@@ -1264,7 +1266,19 @@ class JobViewModel @Inject constructor(
                 _jobFormUiState.update { it.copy(jobIdError = "This job was deleted and cannot be updated.") }
                 return@launch
             }
-            if (parsedId == null && repository.isDisplayJobIdTaken(input, excludeJobId = if (uiState.isEditing) editingId else null)) {
+            if (uiState.isEditing && parsedId != null && parsedId != finalJobId) {
+                if (repository.isPermanentlyDeleted(parsedId)) {
+                    _jobFormUiState.update { it.copy(jobIdError = "This Job ID was permanently deleted and cannot be reused") }
+                    return@launch
+                }
+                if (repository.getJobByIdIncludingDeleted(parsedId) != null) {
+                    _jobFormUiState.update { it.copy(jobIdError = "Job ID already exists") }
+                    return@launch
+                }
+            }
+            if ((parsedId == null || (uiState.isEditing && parsedId != finalJobId)) &&
+                repository.isDisplayJobIdTaken(input, excludeJobId = if (uiState.isEditing) editingId else null)
+            ) {
                 _jobFormUiState.update { it.copy(jobIdError = "Job number already exists") }
                 return@launch
             }

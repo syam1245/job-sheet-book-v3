@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Inventory
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,9 +71,9 @@ fun DashboardScreen(
     onNewJobClick: () -> Unit,
     viewModel: JobViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.dashboardUiState.collectAsState()
+    val uiState by viewModel.dashboardUiState.collectAsStateWithLifecycle()
     val enquiryLabels = rememberTechMechEnquiryLabels()
-    val enquiryState by viewModel.techMechEnquiryState.collectAsState()
+    val enquiryState by viewModel.techMechEnquiryState.collectAsStateWithLifecycle()
     
     val totalJobsCount = uiState.totalJobsCount
     val ready = uiState.readyCount
@@ -872,8 +873,8 @@ private fun JobListHeader(
 fun JobCard(
     job: Job,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current

@@ -19,6 +19,9 @@ class JobSheetApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var notificationStateRepo: com.example.jobsheetbook.data.repository.NotificationStateRepository
 
+    @Inject
+    lateinit var syncPreferences: com.example.jobsheetbook.data.sync.SyncPreferences
+
     override val workManagerConfiguration: Configuration
         get() {
             val builder = Configuration.Builder()
@@ -72,27 +75,47 @@ class JobSheetApplication : Application(), Configuration.Provider {
         }
         
         try {
-            // Enqueue one-time sync request instead of real-time listener
-            val syncConstraints = androidx.work.Constraints.Builder()
-                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
-                .build()
+            // Prune stale restore temp files left behind if the app was killed mid-restore.
+            Thread {
+                try {
+                    val cutoff = System.currentTimeMillis() - (60L * 60L * 1000L)
+                    cacheDir.listFiles { file ->
+                        file.isFile && file.name.startsWith("restore") && file.name.endsWith(".json")
+                    }?.forEach { file ->
+                        if (file.lastModified() < cutoff) file.delete()
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("JobSheetApp", "Stale restore temp cleanup warning", e)
+                }
+            }.start()
 
-            val syncRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.jobsheetbook.data.sync.SyncWorker>()
-                .setConstraints(syncConstraints)
-                .build()
+            // Enqueue one-time sync request only if outside the 15-minute throttle window
+            // (guard against backward clock jumps so sync is never locked out).
+            val lastAutoSync = if (::syncPreferences.isInitialized) syncPreferences.getLastAutoSync() else 0L
+            val now = System.currentTimeMillis()
+            val shouldSyncNow = lastAutoSync <= 0L || now < lastAutoSync || (now - lastAutoSync >= 15L * 60L * 1000L)
+            if (shouldSyncNow) {
+                val syncConstraints = androidx.work.Constraints.Builder()
+                    .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                    .build()
 
-            androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
-                "sync_on_launch",
-                androidx.work.ExistingWorkPolicy.KEEP,
-                syncRequest
-            )
+                val syncRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.jobsheetbook.data.sync.SyncWorker>()
+                    .setConstraints(syncConstraints)
+                    .build()
+
+                androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
+                    "sync_on_launch",
+                    androidx.work.ExistingWorkPolicy.KEEP,
+                    syncRequest
+                )
+            }
 
             val immediateNotificationRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.jobsheetbook.data.sync.NotificationWorker>()
                 .build()
 
             androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
                 "notification_on_launch",
-                androidx.work.ExistingWorkPolicy.REPLACE,
+                androidx.work.ExistingWorkPolicy.KEEP,
                 immediateNotificationRequest
             )
 
@@ -124,7 +147,7 @@ class JobSheetApplication : Application(), Configuration.Provider {
 
         androidx.work.WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "job_notification_worker",
-            androidx.work.ExistingPeriodicWorkPolicy.UPDATE,
+            androidx.work.ExistingPeriodicWorkPolicy.KEEP,
             notificationRequest
         )
 

@@ -2,6 +2,7 @@ package com.example.jobsheetbook.data.local
 
 import android.content.Context
 import androidx.core.content.edit
+import com.example.jobsheetbook.util.TechMechContact
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,9 +29,21 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
     )
     val themeMode: StateFlow<ThemeMode> = _themeMode
 
+    private val _techMechPhone = MutableStateFlow(
+        prefs.getString(KEY_TECHMECH_PHONE, null)?.takeIf { it.isNotBlank() }
+            ?: TechMechContact.ENQUIRY_PHONE
+    )
+    val techMechPhone: StateFlow<String> = _techMechPhone
+
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit { putInt("theme_mode", mode.ordinal) }
         _themeMode.value = mode
+    }
+
+    fun setTechMechPhone(phone: String) {
+        val cleaned = phone.trim().ifBlank { TechMechContact.ENQUIRY_PHONE }
+        prefs.edit { putString(KEY_TECHMECH_PHONE, cleaned) }
+        _techMechPhone.value = cleaned
     }
 
     fun getDashboardScrollState(): DashboardScrollState {
@@ -61,5 +74,6 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
         private const val KEY_DASHBOARD_SCROLL_INDEX = "dashboard_scroll_index"
         private const val KEY_DASHBOARD_SCROLL_OFFSET = "dashboard_scroll_offset"
         private const val KEY_DASHBOARD_JOBS_LIMIT = "dashboard_jobs_limit"
+        private const val KEY_TECHMECH_PHONE = "techmech_enquiry_phone"
     }
 }

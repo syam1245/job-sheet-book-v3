@@ -351,7 +351,7 @@ class JobRepository @Inject constructor(
                     devicePassword = if (existingDecryptionFailed && job.devicePassword.isEmpty()) "" else job.devicePassword,
                     lastModified = 0L
                 )
-                if (existingForComparison == normalizedForComparison) {
+                if (event == null && existingForComparison == normalizedForComparison) {
                     return@withTransaction null
                 }
             }

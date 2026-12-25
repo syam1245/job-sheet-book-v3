@@ -18,7 +18,7 @@ object TechMechStatusUtil {
      * Returns the number of whole days elapsed between [timestamp] and [now].
      */
     fun daysSince(timestamp: Long, now: Long = System.currentTimeMillis()): Int =
-        TimeUnit.MILLISECONDS.toDays(now - timestamp).toInt()
+        TimeUnit.MILLISECONDS.toDays((now - timestamp).coerceAtLeast(0L)).toInt()
 
     /**
      * Derives the follow-up urgency for a job.

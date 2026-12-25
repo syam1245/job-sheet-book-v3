@@ -105,4 +105,8 @@
     <string name="section_standard_catalog">Standard Service Catalog</string>
     <string name="label_ref_accounts_cost">Accounts: ₹%1$d</string>
     <string name="label_customer_rate_short">Cust: ₹%1$d</string>
+    <string name="desc_clear_search">Clear search</string>
+    <string name="dialog_title_restore_db">Restore Database</string>
+    <string name="dialog_msg_restore_db">Are you sure you want to restore? This will replace the current local database with the selected Full History backup file and resync the changes to the cloud.</string>
+    <string name="error_backup_too_large">Backup file exceeds the 50 MB size limit.</string>
 </resources>

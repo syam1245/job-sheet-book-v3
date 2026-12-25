@@ -1495,7 +1495,7 @@ private fun ServiceCatalogBottomSheet(
                 placeholder = { Text(stringResource(R.string.placeholder_search_catalog)) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
-                    { IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Clear, contentDescription = null) } }
+                    { IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.desc_clear_search)) } }
                 } else null,
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),

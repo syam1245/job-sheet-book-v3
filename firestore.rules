@@ -1,6 +1,10 @@
 rules_version = '2';
 
 // Deploy with: firebase deploy --only firestore:rules
+// TEMPORARY INTERNAL-ONLY CONFIGURATION: Anonymous sign-in grants full access to
+// any authenticated session. Before distributing publicly, migrate FirebaseAuthManager
+// to authenticated staff accounts (Email/Password or Google Sign-In) and restrict
+// rules below to allowlisted UIDs or tenant membership.
 // Prerequisite: Enable "Anonymous" sign-in provider in Firebase Console -> Authentication -> Sign-in method.
 service cloud.firestore {
   match /databases/{database}/documents {

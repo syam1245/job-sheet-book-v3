@@ -122,12 +122,14 @@ fun launchWhatsAppDirect(context: Context, phone: String, message: String) {
 @Composable
 fun TechMechEnquirySheet(
     state: TechMechEnquiryState,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    enquiryPhone: String = TechMechContact.ENQUIRY_PHONE
 ) {
     TechMechEnquirySheet(
         job = state.job,
         message = state.message,
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
+        enquiryPhone = enquiryPhone
     )
 }
 
@@ -136,7 +138,8 @@ fun TechMechEnquirySheet(
 fun TechMechEnquirySheet(
     job: Job,
     message: String,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    enquiryPhone: String = TechMechContact.ENQUIRY_PHONE
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -193,7 +196,7 @@ fun TechMechEnquirySheet(
 
             OutlinedButton(
                 onClick = {
-                    launchWhatsAppDirect(context, TechMechContact.ENQUIRY_PHONE, message)
+                    launchWhatsAppDirect(context, enquiryPhone, message)
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp),

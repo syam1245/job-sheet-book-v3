@@ -43,10 +43,10 @@ fun SettingsScreen(
     onOpenWorkCalendar: () -> Unit = {}
 ) {
     val workDayState by workDayViewModel.uiState.collectAsStateWithLifecycle()
-    val isSyncing by viewModel.isSyncing.collectAsState()
-    val syncResult by viewModel.syncResult.collectAsState()
-    val lastSyncTime by viewModel.lastSyncTime.collectAsState()
-    val dashboardState by viewModel.dashboardUiState.collectAsState()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val syncResult by viewModel.syncResult.collectAsStateWithLifecycle()
+    val lastSyncTime by viewModel.lastSyncTime.collectAsStateWithLifecycle()
+    val dashboardState by viewModel.dashboardUiState.collectAsStateWithLifecycle()
     val totalJobs = dashboardState.activeJobsCount
     val formattedSyncTime = remember(lastSyncTime) {
         lastSyncTime?.let {
@@ -151,7 +151,7 @@ fun SettingsScreen(
             }
 
             // ── Appearance / Theme Card ──
-            val themeMode by viewModel.themeMode.collectAsState()
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -398,10 +398,11 @@ fun SettingsScreen(
             var isRestoring by remember { mutableStateOf(false) }
 
             if (showRestoreConfirmDialog != null) {
+                val restoreTooLargeMessage = androidx.compose.ui.res.stringResource(com.example.jobsheetbook.R.string.error_backup_too_large)
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { if (!isRestoring) showRestoreConfirmDialog = null },
-                    title = { Text("Restore Database") },
-                    text = { Text("Are you sure you want to restore? This will wipe the current local database AND cloud data, and replace it with the selected backup file.") },
+                    title = { Text(androidx.compose.ui.res.stringResource(com.example.jobsheetbook.R.string.dialog_title_restore_db)) },
+                    text = { Text(androidx.compose.ui.res.stringResource(com.example.jobsheetbook.R.string.dialog_msg_restore_db)) },
                     confirmButton = {
                         androidx.compose.material3.TextButton(
                             onClick = {
@@ -413,13 +414,29 @@ fun SettingsScreen(
                                         var tempFile: java.io.File? = null
                                         try {
                                             tempFile = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                val maxBytes = 50L * 1024L * 1024L
                                                 val inputStream = context.contentResolver.openInputStream(uri)
                                                     ?: return@withContext null
                                                 val target = java.io.File.createTempFile("restore", ".json", context.cacheDir)
-                                                target.outputStream().use { output ->
-                                                    inputStream.use { input ->
-                                                        input.copyTo(output)
+                                                try {
+                                                    var totalBytes = 0L
+                                                    val buffer = ByteArray(8 * 1024)
+                                                    target.outputStream().use { output ->
+                                                        inputStream.use { input ->
+                                                            while (true) {
+                                                                val read = input.read(buffer)
+                                                                if (read == -1) break
+                                                                totalBytes += read
+                                                                if (totalBytes > maxBytes) {
+                                                                    throw IllegalArgumentException(restoreTooLargeMessage)
+                                                                }
+                                                                output.write(buffer, 0, read)
+                                                            }
+                                                        }
                                                     }
+                                                } catch (e: Exception) {
+                                                    target.delete()
+                                                    throw e
                                                 }
                                                 target
                                             }

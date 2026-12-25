@@ -28,6 +28,12 @@ full_build_log.txt
 keystore.properties
 signing.properties
 
+# Release Binaries & Baseline Profiles
+app/release/
+*.apk
+*.aab
+*.dm
+
 # API Keys & Secrets
 **/secrets.properties
 **/apikeys.properties

@@ -38,8 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,11 +74,11 @@ fun ChipLevelTrackerScreen(
     onNavigateToJob: (Long) -> Unit,
     viewModel: ChipLevelViewModel = hiltViewModel()
 ) {
-    val jobs by viewModel.chipLevelJobsFlow.collectAsState()
-    val pipeline by viewModel.techMechPipelineSummary.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val currentFilter by viewModel.selectedFilter.collectAsState()
-    val enquiryState by viewModel.techMechEnquiryState.collectAsState()
+    val jobs by viewModel.chipLevelJobsFlow.collectAsStateWithLifecycle()
+    val pipeline by viewModel.techMechPipelineSummary.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val currentFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val enquiryState by viewModel.techMechEnquiryState.collectAsStateWithLifecycle()
     val enquiryLabels = rememberTechMechEnquiryLabels()
 
     var selectedJobIdForDetails by remember { mutableStateOf<Long?>(null) }

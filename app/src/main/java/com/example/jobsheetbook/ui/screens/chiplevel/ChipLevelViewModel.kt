@@ -145,7 +145,7 @@ class ChipLevelViewModel @Inject constructor(
         var overdue = 0
         for (item in atTechMechJobs) {
             val since = item.info.pickedUpAt ?: item.job.createdAt
-            when (TechMechStatusUtil.getFollowUpState(isAtTechMech = true, sinceMillis = since)) {
+            when (TechMechStatusUtil.getFollowUpState(isAtTechMech = true, sinceMillis = since, now = nowMs)) {
                 FollowUpState.NEEDS_FOLLOW_UP -> needsFollowUp++
                 FollowUpState.OVERDUE -> overdue++
                 FollowUpState.NONE -> {}
@@ -154,7 +154,7 @@ class ChipLevelViewModel @Inject constructor(
 
         val oldestJob = atTechMechJobs.minByOrNull { it.info.pickedUpAt ?: it.job.createdAt }
         val oldestDays = oldestJob?.let {
-            TechMechStatusUtil.daysSince(it.info.pickedUpAt ?: it.job.createdAt)
+            TechMechStatusUtil.daysSince(it.info.pickedUpAt ?: it.job.createdAt, now = nowMs)
         } ?: 0
 
         val incompleteRecords = candidateJobs.count { it.info.tmJobId.isBlank() || it.info.tmCost == 0 }
@@ -199,7 +199,8 @@ class ChipLevelViewModel @Inject constructor(
             val since = item.info.pickedUpAt ?: item.job.createdAt
             val followUpState = TechMechStatusUtil.getFollowUpState(
                 isAtTechMech = atTechMech,
-                sinceMillis = since
+                sinceMillis = since,
+                now = nowMs
             )
 
             // Filter logic: All, At TechMech, Need follow-up, Overdue, Back from TechMech

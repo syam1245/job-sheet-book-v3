@@ -65,8 +65,8 @@ import com.example.jobsheetbook.util.TechMechStatusUtil
 fun TechMechCard(
     item: ChipLevelJobItem,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current

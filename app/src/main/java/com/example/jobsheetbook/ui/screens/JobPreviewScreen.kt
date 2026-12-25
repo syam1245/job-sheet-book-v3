@@ -60,7 +60,7 @@ fun JobPreviewScreen(
     viewModel: JobViewModel = hiltViewModel(),
     chipLevelViewModel: com.example.jobsheetbook.ui.screens.chiplevel.ChipLevelViewModel = hiltViewModel()
 ) {
-    var partsOrderTrigger by remember { mutableStateOf(0) }
+    var partsOrderTrigger by remember { mutableIntStateOf(0) }
 
     val previewFlow = remember(jobId) {
         viewModel.getJobPreviewUiState(jobId)
